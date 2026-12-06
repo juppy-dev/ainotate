@@ -194,7 +194,7 @@ After framing, the note box sits right under the crop. It shows the text field a
 
 macOS dictation works in the text field. An empty note is allowed and can be filled in later.
 
-Screen coordinates map to page coordinates through the viewport origin: `(screenX + (outerWidth − innerWidth), screenY + (outerHeight − innerHeight))`. That's correct at 100% zoom with DevTools undocked or docked to the right (risk §14.1).
+Screen coordinates map to page coordinates through the viewport origin: `(screenX, screenY + (outerHeight − innerHeight))`. macOS Chrome windows have no side frame, so the viewport's left edge is the window's left edge. This is correct at 100% zoom with DevTools undocked or docked to the right. Docked left or bottom, it isn't (risk §14.1).
 
 ### 7.3 Full screen (Hyper+S)
 
@@ -410,7 +410,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 
 ## 14. Risks and open items
 
-1. **Viewport origin.** The formula in §7.2 breaks with DevTools docked at the bottom or left, or at page zoom other than 100%. The builder should detect these cases (`Browser.getWindowForTarget`, zoom through `window.devicePixelRatio` against the display scale) or add a calibration step: template-match a thin strip of the frozen frame against `Page.captureScreenshot`.
+1. **Viewport origin.** The formula in §7.2 breaks with DevTools docked at the left or bottom, or at page zoom other than 100%. The builder should detect these cases (`Browser.getWindowForTarget`, zoom through `window.devicePixelRatio` against the display scale) or add a calibration step: template-match a thin strip of the frozen frame against `Page.captureScreenshot`.
 2. **React source mapping.** React's internals change between versions, and source maps vary by bundler. Ship component names first; `file:line` when it resolves.
 3. **Repeated screen-recording prompts.** macOS may ask the user to reconfirm Screen Recording from time to time for apps that use ScreenCaptureKit. The app can't avoid this, and it should be documented.
 4. **Codex MCP images.** Inline image blocks may not reach the model. File paths are the fallback.
