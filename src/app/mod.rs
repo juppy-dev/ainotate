@@ -54,6 +54,19 @@ fn on_main(f: impl FnOnce(&App) + Send + 'static) {
     DispatchQueue::main().exec_async(move || with_app(f));
 }
 
+fn require_capture_shortcuts(failures: Vec<String>) -> Result<(), IpcError> {
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(IpcError {
+        code: ErrorCode::InvalidState,
+        message: format!(
+            "Free the unavailable capture shortcuts, then start the review again.\n\n{}",
+            failures.join("\n")
+        ),
+    })
+}
+
 pub struct AppUi;
 impl Ui for AppUi {
     async fn confirm_switch(&self, active: &Path, requested: &Path) -> bool {
@@ -87,21 +100,35 @@ impl Ui for AppUi {
             if tx.is_closed() {
                 return;
             }
-            app.capture.replace(Some(Arc::new(capture)));
             let failures = app.hotkeys.borrow_mut().register(&[
                 (Code::KeyA, HotkeyAction::Annotate),
                 (Code::KeyS, HotkeyAction::FullScreen),
             ]);
-            app.shortcut_failures.replace(failures);
-            if tx.send(()).is_err() {
+            let ready = require_capture_shortcuts(failures);
+            if ready.is_ok() {
+                app.capture.replace(Some(Arc::new(capture)));
+            } else {
+                app.clear_capture();
+            }
+            if tx.send(ready).is_err() {
                 app.clear_capture();
             }
         });
         // A modal AppKit alert can hold the main queue. Agent calls need a bounded wait.
-        timeout(Duration::from_secs(2), rx).await.ok().and_then(Result::ok).ok_or_else(|| IpcError {
-            code: ErrorCode::InvalidState,
-            message: "ainotate could not register capture shortcuts. Close any open ainotate dialog and try again.".into(),
-        })
+        let ready = match timeout(Duration::from_secs(2), rx).await {
+            Ok(Ok(result)) => result,
+            _ => Err(IpcError {
+                code: ErrorCode::InvalidState,
+                message: "ainotate could not register capture shortcuts. Close any open ainotate dialog and try again.".into(),
+            }),
+        };
+        if let Err(error) = &ready
+            && origin != Origin::Menu
+        {
+            let message = error.message.clone();
+            on_main(move |app| alerts::message(app.mtm, "Shortcut unavailable", &message));
+        }
+        ready
     }
     fn review_changed(&self, _: Option<ActiveReviewInfo>) {
         on_main(App::review_changed);
@@ -119,7 +146,6 @@ pub struct App {
     status: status_item::StatusItem,
     hotkeys: RefCell<Hotkeys>,
     capture: RefCell<Option<Arc<Capturer>>>,
-    shortcut_failures: RefCell<Vec<String>>,
     session: RefCell<Option<Arc<ActiveReviewInfo>>>,
     note_count_request: Cell<u64>,
     overlay: RefCell<Option<Rc<overlay::Overlay>>>,
@@ -152,7 +178,6 @@ impl App {
     fn clear_capture(&self) {
         self.hotkeys.borrow_mut().unregister_all();
         self.capture.borrow_mut().take();
-        self.shortcut_failures.take();
     }
     fn review_changed(&self) {
         let next = self.manager.active_session().map(|(session, _)| session);
@@ -171,10 +196,6 @@ impl App {
         self.refresh_status();
         if next.is_some() && std::env::var("AINOTATE_TRACE").as_deref() == Ok("1") {
             eprintln!("capture_ready=true");
-        }
-        let failures = self.shortcut_failures.take();
-        if !failures.is_empty() {
-            alerts::message(self.mtm, "Shortcut unavailable", &failures.join("\n"));
         }
     }
     pub fn refresh_status(&self) {
@@ -286,7 +307,6 @@ pub fn run_app() -> ! {
         status: status_item::StatusItem::new(mtm),
         hotkeys: RefCell::default(),
         capture: RefCell::default(),
-        shortcut_failures: RefCell::default(),
         session: RefCell::default(),
         note_count_request: Cell::default(),
         overlay: RefCell::default(),
@@ -337,4 +357,27 @@ pub fn review_cli(url: String, project: Option<PathBuf>) -> anyhow::Result<()> {
         println!("{action}: {} → {}", review.url, review.notes_dir.display());
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_shortcut_conflict_fails_readiness_and_reports_every_conflict() {
+        assert!(require_capture_shortcuts(Vec::new()).is_ok());
+
+        let annotate = "Hyper+A: already registered";
+        let full_screen = "Hyper+S: already registered";
+        for failures in [
+            vec![annotate],
+            vec![full_screen],
+            vec![annotate, full_screen],
+        ] {
+            let error = require_capture_shortcuts(failures.iter().map(|s| (*s).into()).collect())
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidState);
+            assert!(error.message.ends_with(&failures.join("\n")));
+        }
+    }
 }
