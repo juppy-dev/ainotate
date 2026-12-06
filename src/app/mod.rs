@@ -258,7 +258,7 @@ impl App {
                 match result {
                     Ok(frozen) => {
                         let overlay =
-                            overlay::Overlay::new(app, frozen, session, action, cursor, top);
+                            overlay::Overlay::new(app.mtm, frozen, session, action, cursor, top);
                         *app.overlay.borrow_mut() = Some(overlay.clone());
                         overlay.show(app.mtm);
                     }

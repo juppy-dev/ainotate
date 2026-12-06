@@ -10,7 +10,8 @@ use objc2::{
 };
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSObjectProtocol, NSRect, NSSize, NSString, NSURL, ns_string,
+    NSDictionary, NSNotification, NSObjectProtocol, NSRange, NSRect, NSSize, NSString, NSURL,
+    ns_string,
 };
 use std::cell::{Cell, RefCell};
 
@@ -42,6 +43,15 @@ define_class!(
         fn flipped(&self) -> bool {
             true
         }
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            self.addCursorRect_cursor(self.visibleRect(), &NSCursor::arrowCursor());
+        }
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _: &NSEvent) {
+            // A click in the note's padding belongs to the editor, even over a selectable element.
+            self.focus();
+        }
         #[unsafe(method(drawRect:))]
         fn draw(&self, _: NSRect) {
             let b = self.bounds();
@@ -56,9 +66,7 @@ define_class!(
             let y = b.size.height - 48.;
             for (i, chip) in chips.iter().enumerate() {
                 let remaining = b.size.width - 11. - x;
-                let reserved = chips.get(i + 1).map_or(0., |next| {
-                    (next.width() + 16.).min(remaining * 0.42)
-                });
+                let reserved = chips.get(i + 1).map_or(0., |next| (next.width() + 16.).min(remaining * 0.42));
                 let width = (chip.width() + 10.).min(remaining - reserved);
                 if width <= 10. {
                     break;
@@ -124,11 +132,19 @@ impl NoteBox {
     pub fn open(&self, crop: Rect, source: Option<Source>, url: Option<&str>) {
         self.ivars().crop.set(crop);
         let mut names = Vec::new();
+        let mut chips = Vec::new();
+        let chip_color = color(96, 96, 101, 1.);
         if let Some(source) = source {
-            names.push(match source.line {
+            let name = match source.line {
                 Some(line) => format!("{}:{line}", source.file),
                 None => source.file,
-            });
+            };
+            chips.push(Label::new(
+                name.rsplit('/').next().unwrap_or(&name),
+                &chip_color,
+                true,
+            ));
+            names.push(name);
         }
         if let Some(url) = url.and_then(|s| NSURL::URLWithString(&NSString::from_str(s))) {
             let host = url.host().map(|h| h.to_string()).unwrap_or_default();
@@ -137,10 +153,9 @@ impl NoteBox {
                 .map(|p| format!(":{}", p.intValue()))
                 .unwrap_or_default();
             let path = url.path().map(|p| p.to_string()).unwrap_or_default();
-            names.push(format!(
-                "{host}{port}{}",
-                if path.is_empty() { "/" } else { &path }
-            ));
+            let location = format!("{host}{port}{}", if path.is_empty() { "/" } else { &path });
+            chips.push(Label::new(&location, &chip_color, true));
+            names.push(location);
         }
         self.setToolTip(Some(&NSString::from_str(&names.join(" · "))));
         self.ivars()
@@ -149,14 +164,21 @@ impl NoteBox {
                 "{} {KEYS}",
                 names.join(" ")
             ))));
-        *self.ivars().chips.borrow_mut() = names
-            .iter()
-            .map(|s| Label::new(s, &color(96, 96, 101, 1.), true))
-            .collect();
+        *self.ivars().chips.borrow_mut() = chips;
         self.layout_box();
         self.setHidden(false);
-        if let Some(window) = self.window() {
-            window.makeFirstResponder(Some(&self.ivars().field));
+        self.focus();
+    }
+    pub fn focus(&self) {
+        let field = self.field();
+        if field.currentEditor().is_none()
+            && let Some(window) = self.window()
+        {
+            window.makeFirstResponder(Some(field));
+            if let Some(editor) = field.currentEditor() {
+                // Returning from a resize must allow typing on without replacing the draft.
+                editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
+            }
         }
     }
     pub fn text(&self) -> String {

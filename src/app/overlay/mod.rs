@@ -9,7 +9,7 @@ use super::{
     on_main, with_app,
 };
 use crate::{chrome::context, geom::Rect, review::ActiveReviewInfo, store::note::Kind};
-use geometry::{PRESETS_PT, drag_rect, preset_rect};
+use geometry::{PRESETS_PT, ResizeHandle, drag_rect, preset_rect};
 use note_box::NoteBox;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::*;
@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use view::{Canvas, rect};
+use view::{Canvas, Phase, rect};
 
 type Point = (f64, f64);
 
@@ -81,6 +81,31 @@ enum Lookup {
     Parent(i64),
 }
 
+#[derive(Clone, Copy)]
+enum AfterClick {
+    Edit,
+    Save { keep: bool },
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    start: Point,
+    resize: Option<(ResizeHandle, Rect)>,
+}
+
+impl Drag {
+    fn area(self, pointer: Point, bounds: Rect) -> Option<Rect> {
+        match self.resize {
+            Some((handle, original)) => Some(handle.resize(
+                original,
+                (pointer.0 - self.start.0, pointer.1 - self.start.1),
+                bounds,
+            )),
+            None => drag_rect(self.start, pointer, bounds),
+        }
+    }
+}
+
 pub(super) struct Overlay {
     window: Retained<FreezeWindow>,
     canvas: Retained<Canvas>,
@@ -90,8 +115,8 @@ pub(super) struct Overlay {
     screen_kind: Cell<bool>,
     cursor: Cell<Point>,
     hover_point: Cell<Option<Point>>,
-    click_waiting: Cell<bool>,
-    anchor: Cell<Option<Point>>,
+    after_click: Cell<Option<AfterClick>>,
+    drag: Cell<Option<Drag>>,
     crop: Cell<Option<Rect>>,
     hover: RefCell<Option<Hit>>,
     children: RefCell<Vec<Hit>>,
@@ -105,7 +130,7 @@ pub(super) struct Overlay {
 
 impl Overlay {
     pub(super) fn new(
-        app: &App,
+        mtm: MainThreadMarker,
         frozen: Frozen,
         session: Arc<ActiveReviewInfo>,
         action: HotkeyAction,
@@ -120,7 +145,7 @@ impl Overlay {
             bounds.height,
         );
         let window: Retained<FreezeWindow> = unsafe {
-            msg_send![app.mtm.alloc::<FreezeWindow>(),initWithContentRect:frame,styleMask:NSWindowStyleMask::Borderless,backing:NSBackingStoreType::Buffered,defer:false]
+            msg_send![mtm.alloc::<FreezeWindow>(),initWithContentRect:frame,styleMask:NSWindowStyleMask::Borderless,backing:NSBackingStoreType::Buffered,defer:false]
         };
         unsafe {
             window.setReleasedWhenClosed(false);
@@ -133,12 +158,12 @@ impl Overlay {
         window.setAcceptsMouseMovedEvents(true);
         window.setHasShadow(false);
         let canvas = Canvas::new(
-            app.mtm,
+            mtm,
             bounds,
-            frozen.frame.ns_image(app.mtm),
+            frozen.frame.ns_image(mtm),
             frozen.page.is_some(),
         );
-        let note = NoteBox::new(app.mtm, bounds);
+        let note = NoteBox::new(mtm, bounds);
         canvas.addSubview(&note);
         window.setContentView(Some(&canvas));
         window.setFrame_display(frame, false);
@@ -152,8 +177,8 @@ impl Overlay {
             screen_kind: Cell::new(action == HotkeyAction::FullScreen),
             cursor: Cell::new(cursor),
             hover_point: Cell::new(Some(cursor)),
-            click_waiting: Cell::default(),
-            anchor: Cell::default(),
+            after_click: Cell::default(),
+            drag: Cell::default(),
             crop: Cell::default(),
             hover: RefCell::new(hover),
             children: RefCell::default(),
@@ -259,7 +284,7 @@ impl Overlay {
             );
         }
     }
-    fn apply_hit(&self, request: Lookup, hit: Option<Hit>) {
+    fn apply_hit(self: &Rc<Self>, request: Lookup, hit: Option<Hit>) {
         match request {
             Lookup::Parent(_) => {
                 let Some(hit) = hit else { return };
@@ -273,11 +298,16 @@ impl Overlay {
                 }
             }
             Lookup::Pointer(p, true) => {
-                self.click_waiting.set(false);
+                let action = self.after_click.take();
                 self.hover_point.set(Some(p));
                 if let Some(hit) = hit {
                     self.choose(hit.screen, Some(hit));
                     self.trace_pointer("click");
+                    if let Some(AfterClick::Save { keep }) = action {
+                        self.save(keep);
+                    }
+                } else if self.crop.get().is_some() {
+                    self.note.focus();
                 }
             }
             Lookup::Pointer(p, false) => {
@@ -293,8 +323,8 @@ impl Overlay {
     fn moved(self: &Rc<Self>, p: Point) {
         if self.cursor.replace(p) == p
             || self.crop.get().is_some()
-            || self.click_waiting.get()
-            || self.anchor.get().is_some()
+            || self.after_click.get().is_some()
+            || self.drag.get().is_some()
             || self.saving.get()
         {
             return;
@@ -304,36 +334,54 @@ impl Overlay {
         self.lookup(Lookup::Pointer(p, false));
     }
     fn down(self: &Rc<Self>, p: Point) {
-        if self.saving.get() || self.crop.get().is_some() {
+        if self.saving.get() {
             return;
         }
-        self.click_waiting.set(false);
-        self.anchor.set(Some(p));
+        if self.screen_kind.get() {
+            self.note.focus();
+            return;
+        }
+        self.children.borrow_mut().clear();
+        self.after_click.take();
+        let resize = self
+            .crop
+            .get()
+            .and_then(|r| ResizeHandle::at(r, p).map(|handle| (handle, r)));
+        self.drag.set(Some(Drag { start: p, resize }));
         self.cursor.set(p);
         self.invalidate();
     }
     fn dragged(self: &Rc<Self>, p: Point) {
-        let Some(a) = self.anchor.get() else { return };
-        if let Some(r) = drag_rect(a, p, self.frozen.frame.bounds_pt) {
+        let Some(drag) = self.drag.get() else { return };
+        if let Some(r) = drag.area(p, self.frozen.frame.bounds_pt) {
             self.canvas.selection(Some(r), None);
+        } else {
+            self.redraw();
         }
     }
     fn up(self: &Rc<Self>, p: Point) {
-        let Some(a) = self.anchor.take() else { return };
+        let Some(drag) = self.drag.take() else { return };
         self.cursor.set(p);
-        if let Some(r) = drag_rect(a, p, self.frozen.frame.bounds_pt) {
-            self.choose(r, None);
+        if let Some(r) = drag.area(p, self.frozen.frame.bounds_pt) {
+            let hit = drag
+                .resize
+                .and_then(|_| self.hover.borrow().clone())
+                .filter(|h| h.screen.intersects(&r));
+            self.choose(r, hit);
             return;
         }
+        self.redraw();
         self.pointer_started.set(self.trace.then(Instant::now));
         let hit = self.hover.borrow().clone();
-        if let Some(hit) = hit.filter(|h| self.hover_point.get() == Some(a) && h.screen.contains(p))
+        if let Some(hit) = hit.filter(|h| self.hover_point.get() == Some(p) && h.screen.contains(p))
         {
             self.choose(hit.screen, Some(hit));
             self.trace_pointer("click");
         } else if self.frozen.page.is_some() {
-            self.click_waiting.set(true);
+            self.after_click.set(Some(AfterClick::Edit));
             self.lookup(Lookup::Pointer(p, true));
+        } else if self.crop.get().is_some() {
+            self.note.focus();
         }
     }
     fn choose(&self, r: Rect, hit: Option<Hit>) {
@@ -341,7 +389,7 @@ impl Overlay {
         self.invalidate();
         self.crop.set(Some(crop));
         let page = self.frozen.page.as_ref();
-        self.click_waiting.set(false);
+        self.after_click.take();
         let target = selected_hit(
             page.and_then(|p| p.keydown.as_ref()),
             hit.as_ref(),
@@ -352,6 +400,11 @@ impl Overlay {
             .and_then(|h| h.source.clone())
             .map(|s| context::relativize_source(s, &self.session.project_root));
         *self.hover.borrow_mut() = hit;
+        self.canvas.set_phase(if self.screen_kind.get() {
+            Phase::FullDisplay
+        } else {
+            Phase::Adjusting
+        });
         self.redraw();
         self.note
             .open(crop, source, page.map(|p| p.metrics.url.as_str()));
@@ -362,12 +415,13 @@ impl Overlay {
         self.note.clear();
         self.pointer_started.take();
         self.hover_point.take();
-        self.click_waiting.set(false);
-        self.anchor.take();
+        self.after_click.take();
+        self.drag.take();
         self.crop.take();
         self.hover.borrow_mut().take();
         self.children.borrow_mut().clear();
         self.screen_kind.set(false);
+        self.canvas.set_phase(Phase::Framing);
         self.redraw();
     }
     fn key(self: &Rc<Self>, event: &NSEvent) -> bool {
@@ -379,6 +433,20 @@ impl Overlay {
         if code == 53 {
             with_app(App::close_overlay);
             return true;
+        }
+        if self.drag.get().is_some() {
+            return true;
+        }
+        if self.after_click.get().is_some() {
+            if matches!(code, 36 | 76) && !flags.contains(NSEventModifierFlags::Option) {
+                self.after_click.set(Some(AfterClick::Save {
+                    keep: flags.contains(NSEventModifierFlags::Command),
+                }));
+                return true;
+            }
+            if matches!(code, 125 | 126) {
+                return true;
+            }
         }
         if self.crop.get().is_some() {
             if matches!(code, 36 | 76) && !flags.contains(NSEventModifierFlags::Option) {
