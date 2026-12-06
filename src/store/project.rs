@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-pub fn project_root(dir: &Path) -> PathBuf {
+pub(crate) fn canonical_path(dir: &Path) -> PathBuf {
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
     let Some((ancestor, mut canonical)) = dir
         .ancestors()
@@ -15,18 +15,20 @@ pub fn project_root(dir: &Path) -> PathBuf {
     else {
         return dir;
     };
-    if let Some(root) = git_path(&canonical, &["--show-toplevel"])
-        .ok()
-        .flatten()
-        .and_then(|root| root.canonicalize().ok())
-    {
-        return root;
-    }
     canonical.extend(
         dir.strip_prefix(ancestor)
             .expect("path starts with its ancestor"),
     );
     canonical
+}
+
+pub fn project_root(dir: &Path) -> PathBuf {
+    let dir = canonical_path(dir);
+    dir.ancestors()
+        .find(|path| path.is_dir())
+        .and_then(|parent| git_path(parent, &["--show-toplevel"]).ok().flatten())
+        .and_then(|root| root.canonicalize().ok())
+        .unwrap_or(dir)
 }
 
 pub fn ensure_git_exclude(root: &Path) -> io::Result<bool> {

@@ -10,7 +10,10 @@ use crate::{
     ipc::{
         ErrorCode, Handler, IpcError, NoteDetail, Origin, Reply, Request, ResolveResult, ReviewInfo,
     },
-    store::{NoteStore, StoreError, project::project_root},
+    store::{
+        NoteStore, StoreError,
+        project::{canonical_path, project_root},
+    },
 };
 
 pub trait BrowserControl: Send + Sync + 'static {
@@ -55,7 +58,7 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
         Self {
             browser,
             ui,
-            inbox,
+            inbox: canonical_path(&inbox),
             transition: tokio::sync::Mutex::new(()),
             active: RwLock::new(None),
             stores: Mutex::new(HashMap::new()),
@@ -68,8 +71,11 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
         project_dir: Option<PathBuf>,
         origin: Origin,
     ) -> Result<ReviewInfo, IpcError> {
-        let inbox = project_dir.is_none();
-        let root = project_root(project_dir.as_deref().unwrap_or(&self.inbox));
+        let root = project_dir
+            .as_deref()
+            .map(|p| self.root_for(p))
+            .unwrap_or_else(|| self.inbox.clone());
+        let inbox = root == self.inbox;
         let url = normalize_url(url);
         let mut confirmed = None;
 
@@ -197,14 +203,22 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
     }
 
     pub fn store_for(&self, project_dir: &Path) -> Result<Arc<NoteStore>, IpcError> {
-        self.store_at(project_root(project_dir))
+        self.store_at(self.root_for(project_dir))
+    }
+
+    fn root_for(&self, dir: &Path) -> PathBuf {
+        if canonical_path(dir) == self.inbox {
+            self.inbox.clone()
+        } else {
+            project_root(dir)
+        }
     }
 
     fn store_at(&self, root: PathBuf) -> Result<Arc<NoteStore>, IpcError> {
         if let Some(store) = self.stores.lock().unwrap().get(&root) {
             return Ok(store.clone());
         }
-        let store = Arc::new(NoteStore::open(&root).map_err(store_error)?);
+        let store = Arc::new(NoteStore::open_root(&root).map_err(store_error)?);
         let mut stores = self.stores.lock().unwrap();
         Ok(stores
             .entry(store.root().to_owned())

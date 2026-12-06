@@ -619,3 +619,37 @@ fn create_note(store: &ainotate::store::NoteStore) -> u32 {
         })
         .unwrap()
 }
+
+#[tokio::test]
+async fn configured_inbox_remains_separate_inside_a_git_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .arg(temp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let inbox = temp.path().join("data/inbox");
+    let (manager, _, _) = setup(&inbox);
+    let review = manager
+        .start("localhost:4321", None, Origin::Menu)
+        .await
+        .unwrap();
+    assert_eq!(review.project_root, inbox.canonicalize().unwrap());
+    assert_eq!(
+        manager.store_for(&inbox).unwrap().root(),
+        review.project_root
+    );
+    assert!(!temp.path().join(".ainotate").exists());
+    assert!(
+        !fs::read_to_string(temp.path().join(".git/info/exclude"))
+            .unwrap()
+            .contains(".ainotate/")
+    );
+    assert_eq!(
+        manager.store_for(temp.path()).unwrap().root(),
+        temp.path().canonicalize().unwrap()
+    );
+}

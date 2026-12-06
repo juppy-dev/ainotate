@@ -82,10 +82,15 @@ pub struct NoteStore {
 
 impl NoteStore {
     pub fn open(root: &Path) -> Result<Self, StoreError> {
-        let root = project_root(root);
-        fs::create_dir_all(&root)?;
+        Self::open_root(&project_root(root))
+    }
+
+    pub(crate) fn open_root(root: &Path) -> Result<Self, StoreError> {
+        fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
-        ensure_git_exclude(&root)?;
+        if root.join(".git").try_exists()? {
+            ensure_git_exclude(&root)?;
+        }
         let storage = root.join(".ainotate");
         let store = Self { root, storage };
         ensure_private_dir(&store.storage)?;
