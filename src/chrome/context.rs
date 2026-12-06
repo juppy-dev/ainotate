@@ -51,6 +51,19 @@ impl WindowMetrics {
             .contains(p)
             .then_some((p.0 - bounds.x, p.1 - bounds.y))
     }
+    pub fn verified_point(&self, cursor: (f64, f64), sample: [f64; 4]) -> Option<(f64, f64)> {
+        let point = self.screen_to_viewport(cursor)?;
+        let [sx, sy, cx, cy] = sample;
+        // Browser pointer coordinates can round to whole CSS pixels on a Retina display.
+        let close = |a: f64, b: f64| (a - b).abs() <= 1.;
+        (close(cursor.0, sx) && close(cursor.1, sy) && close(point.0, cx) && close(point.1, cy))
+            .then_some(point)
+    }
+
+    pub fn matches_display_scale(&self, scale: f64) -> bool {
+        self.dpr > 0. && (self.dpr - scale).abs() < 0.001
+    }
+
     pub fn viewport_to_screen(&self, rect: Rect) -> Rect {
         let (x, y) = self.viewport_origin();
         Rect {
@@ -84,6 +97,53 @@ fn invalid(message: &str) -> CdpError {
         code: -32000,
         message: message.into(),
     }
+}
+
+const POINTER_WORLD: &str = "ainotate viewport verification";
+
+pub(super) async fn observe_pointer(cdp: &Cdp, session: &str) -> Result<(), CdpError> {
+    cdp.call(
+        Some(session),
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({
+            "source": include_str!("pointer_sample.js"),
+            "worldName": POINTER_WORLD,
+            "runImmediately": true
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn pointer_sample(cdp: &Cdp, session: &str) -> Option<[f64; 4]> {
+    let frame = cdp
+        .call(Some(session), "Page.getFrameTree", json!({}))
+        .await
+        .ok()?;
+    let frame_id = frame["frameTree"]["frame"]["id"].as_str()?;
+    let world = cdp
+        .call(
+            Some(session),
+            "Page.createIsolatedWorld",
+            json!({
+                "frameId": frame_id, "worldName": POINTER_WORLD
+            }),
+        )
+        .await
+        .ok()?;
+    let sample = cdp
+        .call(
+            Some(session),
+            "Runtime.evaluate",
+            json!({
+                "contextId": world["executionContextId"].as_u64()?,
+                "expression": "visualViewport?.scale === 1 ? window.ainotatePointer : null",
+                "returnByValue": true
+            }),
+        )
+        .await
+        .ok()?;
+    serde_json::from_value(sample["result"]["value"].clone()).ok()
 }
 
 pub async fn metrics(cdp: &Cdp, session: &str) -> Result<WindowMetrics, CdpError> {
@@ -133,7 +193,7 @@ pub async fn node_rect(cdp: &Cdp, session: &str, id: i64) -> Result<Rect, CdpErr
     let quad: [f64; 8] = serde_json::from_value(model["model"]["border"].clone())
         .map_err(|_| invalid("The element has no border box"))?;
     let (mut l, mut t, mut r, mut b) = (quad[0], quad[1], quad[0], quad[1]);
-    for pair in quad.chunks_exact(2) {
+    for pair in quad.as_chunks::<2>().0 {
         l = l.min(pair[0]);
         r = r.max(pair[0]);
         t = t.min(pair[1]);
@@ -228,13 +288,12 @@ pub async fn target_info(
 
 pub fn relativize_source(mut source: Source, root: &Path) -> Source {
     let path = Path::new(&source.file);
-    if let Ok(relative) = path.strip_prefix(root) {
-        if !relative
+    if let Ok(relative) = path.strip_prefix(root)
+        && !relative
             .components()
             .any(|c| c == std::path::Component::ParentDir)
-        {
-            source.file = relative.to_string_lossy().into_owned();
-        }
+    {
+        source.file = relative.to_string_lossy().into_owned();
     }
     source
 }

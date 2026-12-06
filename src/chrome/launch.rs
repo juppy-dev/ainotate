@@ -175,7 +175,12 @@ impl ReviewChrome {
                                 cdp.call(Some(session), "Page.enable", json!({})),
                                 cdp.call(Some(session), "DOM.enable", json!({})),
                             );
-                            page.is_ok() && dom.is_ok()
+                            let ready = page.is_ok() && dom.is_ok();
+                            if ready {
+                                // Track the tab even without a sample so two matching windows stay ambiguous.
+                                let _ = super::context::observe_pointer(&cdp, session).await;
+                            }
+                            ready
                         } else {
                             false
                         };

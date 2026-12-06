@@ -38,6 +38,47 @@ fn right_docked_devtools_keeps_left_origin() {
     assert!(m.screen_to_viewport((80.0 + 950.0, 300.0)).is_none());
 }
 #[test]
+fn keydown_requires_matching_page_scale_and_observed_pointer_origin() {
+    let normal = spike();
+    let cursor = (550.25, 330.5);
+    let pointer = [550., 330., 470., 183.];
+    assert!(normal.matches_display_scale(2.));
+    assert!(!normal.matches_display_scale(1.));
+    assert_eq!(
+        normal.verified_point(cursor, pointer),
+        Some((470.25, 183.5))
+    );
+
+    let zoomed = WindowMetrics {
+        dpr: 2.5,
+        ..spike()
+    };
+    assert!(!zoomed.matches_display_scale(2.));
+    assert!(normal.verified_point((560., 331.), pointer).is_none());
+
+    // Left and right docking have identical browser/window dimensions.
+    let side = WindowMetrics {
+        inner_w: 900.,
+        ..spike()
+    };
+    assert!(side.verified_point(cursor, pointer).is_some());
+    assert!(
+        side.verified_point(cursor, [550., 330., 90., 183.])
+            .is_none()
+    );
+
+    let bottom = WindowMetrics {
+        inner_h: 573.,
+        ..spike()
+    };
+    assert!(
+        bottom
+            .verified_point((550., 500.), [550., 500., 470., 353.])
+            .is_none()
+    );
+}
+
+#[test]
 fn page_for_window_ignores_non_page_windows() {
     let a = spike();
     let hidden = WindowMetrics {

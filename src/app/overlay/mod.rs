@@ -18,6 +18,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 use view::{Canvas, rect};
 
@@ -98,6 +99,8 @@ pub(super) struct Overlay {
     looking: Cell<bool>,
     pending: Cell<Option<Lookup>>,
     saving: Cell<bool>,
+    trace: bool,
+    pointer_started: Cell<Option<Instant>>,
 }
 
 impl Overlay {
@@ -158,6 +161,8 @@ impl Overlay {
             looking: Cell::default(),
             pending: Cell::default(),
             saving: Cell::default(),
+            trace: std::env::var("AINOTATE_TRACE").as_deref() == Ok("1"),
+            pointer_started: Cell::default(),
         })
     }
     pub(super) fn show(self: &Rc<Self>, mtm: MainThreadMarker) {
@@ -170,7 +175,7 @@ impl Overlay {
             self.redraw();
         }
         self.window.displayIfNeeded();
-        if std::env::var("AINOTATE_TRACE").as_deref() == Ok("1") {
+        if self.trace {
             eprintln!("freeze_ms={}", self.frozen.t0.elapsed().as_millis());
         }
     }
@@ -245,6 +250,15 @@ impl Overlay {
             });
         });
     }
+    fn trace_pointer(&self, action: &str) {
+        if let Some(started) = self.pointer_started.take() {
+            self.window.displayIfNeeded();
+            eprintln!(
+                "snap_ms={:.3} action={action}",
+                started.elapsed().as_secs_f64() * 1000.
+            );
+        }
+    }
     fn apply_hit(&self, request: Lookup, hit: Option<Hit>) {
         match request {
             Lookup::Parent(_) => {
@@ -263,12 +277,16 @@ impl Overlay {
                 self.hover_point.set(Some(p));
                 if let Some(hit) = hit {
                     self.choose(hit.screen, Some(hit));
+                    self.trace_pointer("click");
                 }
             }
             Lookup::Pointer(p, false) => {
                 self.hover_point.set(Some(p));
                 *self.hover.borrow_mut() = hit;
                 self.redraw();
+                if self.hover.borrow().is_some() {
+                    self.trace_pointer("move");
+                }
             }
         }
     }
@@ -281,6 +299,7 @@ impl Overlay {
         {
             return;
         }
+        self.pointer_started.set(self.trace.then(Instant::now));
         self.children.borrow_mut().clear();
         self.lookup(Lookup::Pointer(p, false));
     }
@@ -306,10 +325,12 @@ impl Overlay {
             self.choose(r, None);
             return;
         }
+        self.pointer_started.set(self.trace.then(Instant::now));
         let hit = self.hover.borrow().clone();
         if let Some(hit) = hit.filter(|h| self.hover_point.get() == Some(a) && h.screen.contains(p))
         {
             self.choose(hit.screen, Some(hit));
+            self.trace_pointer("click");
         } else if self.frozen.page.is_some() {
             self.click_waiting.set(true);
             self.lookup(Lookup::Pointer(p, true));
@@ -339,6 +360,7 @@ impl Overlay {
         self.invalidate();
         self.window.makeFirstResponder(Some(&self.canvas));
         self.note.clear();
+        self.pointer_started.take();
         self.hover_point.take();
         self.click_waiting.set(false);
         self.anchor.take();
@@ -404,7 +426,7 @@ impl Overlay {
                     }
                 }
             }
-            18 | 19 | 20 => {
+            18..=20 => {
                 self.choose(
                     preset_rect(
                         self.cursor.get(),

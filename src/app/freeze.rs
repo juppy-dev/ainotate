@@ -100,7 +100,8 @@ pub async fn freeze(
             .collect();
         let session = context::page_for_window(&pages, window.frame_pt)?;
         let (_, metrics) = pages.into_iter().find(|(s, _)| s == &session)?;
-        let point = metrics.screen_to_viewport(cursor)?;
+        let sample = context::pointer_sample(&chrome.cdp, &session).await?;
+        let point = metrics.verified_point(cursor, sample)?;
         let mut page = PageSnapshot {
             chrome,
             session,
@@ -122,10 +123,15 @@ pub async fn freeze(
         Some(page)
     };
     let (frame, page) = tokio::join!(frame, tokio::time::timeout_at(deadline, lookup));
+    let frame = frame??;
+    let page = page
+        .ok()
+        .flatten()
+        .filter(|p| p.metrics.matches_display_scale(frame.scale));
     Ok(Frozen {
-        frame: frame??,
+        frame,
         window,
-        page: page.ok().flatten(),
+        page,
         t0,
     })
 }
