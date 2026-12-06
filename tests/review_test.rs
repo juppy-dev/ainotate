@@ -1,7 +1,7 @@
 use ainotate::{
     geom::Rect,
     imaging::{PreparedImages, encode_png},
-    ipc::{ErrorCode, Handler, Origin, Reply, Request},
+    ipc::{ErrorCode, Handler, IpcError, Origin, Reply, Request},
     review::{ActiveReviewInfo, BrowserControl, ReviewManager, Ui},
     store::{
         NewNote, NoteMeta,
@@ -63,6 +63,8 @@ struct Interface {
     states: Arc<Mutex<Vec<Option<ActiveReviewInfo>>>>,
     prompt_gate: Option<Arc<Gate>>,
     note_updates: Arc<AtomicUsize>,
+    prepare_gate: Option<Arc<Gate>>,
+    fail_preparation: Arc<AtomicBool>,
 }
 
 impl Ui for Interface {
@@ -76,6 +78,19 @@ impl Ui for Interface {
             gate.release.notified().await;
         }
         self.confirmed.load(Ordering::SeqCst)
+    }
+    async fn prepare_review(&self, _: Origin) -> Result<(), IpcError> {
+        if let Some(gate) = &self.prepare_gate {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+        }
+        if self.fail_preparation.load(Ordering::SeqCst) {
+            return Err(IpcError {
+                code: ErrorCode::InvalidState,
+                message: "Screen Recording access is required for ainotate".into(),
+            });
+        }
+        Ok(())
     }
     fn review_changed(&self, review: Option<ActiveReviewInfo>) {
         self.states.lock().unwrap().push(review);
@@ -192,6 +207,63 @@ async fn concurrent_start_and_end_wait_for_launch() {
     assert_eq!(states.len(), 2);
     assert!(states[0].is_some());
     assert!(states[1].is_none());
+}
+
+#[tokio::test]
+async fn review_is_published_only_after_capture_preparation_succeeds() {
+    let project = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let browser = Browser::default();
+    let ui = Interface {
+        prepare_gate: Some(gate.clone()),
+        fail_preparation: Arc::new(AtomicBool::new(true)),
+        ..Interface::default()
+    };
+    let manager = Arc::new(ReviewManager::new(
+        browser.clone(),
+        ui.clone(),
+        project.path().into(),
+    ));
+    let start = |origin| {
+        let manager = manager.clone();
+        tokio::spawn(async move {
+            manager
+                .handle(Request::StartReview {
+                    url: "localhost:3000".into(),
+                    project_dir: None,
+                    origin,
+                })
+                .await
+        })
+    };
+
+    let agent = start(Origin::Agent);
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+    assert!(!agent.is_finished());
+    assert!(manager.active().is_none());
+    gate.release.notify_one();
+    assert_eq!(
+        agent.await.unwrap().unwrap_err().code,
+        ErrorCode::InvalidState
+    );
+    assert!(manager.active().is_none());
+    assert_eq!(
+        *browser.calls.lock().unwrap(),
+        ["launch http://localhost:3000", "disconnect"]
+    );
+
+    ui.fail_preparation.store(false, Ordering::SeqCst);
+    let cli = start(Origin::Cli);
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+    assert!(!cli.is_finished());
+    assert!(manager.active().is_none());
+    gate.release.notify_one();
+    assert!(matches!(cli.await.unwrap().unwrap(), Reply::Review(info) if !info.reused));
+    assert!(manager.active().is_some());
 }
 
 #[tokio::test]

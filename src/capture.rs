@@ -3,13 +3,17 @@ use anyhow::{Context, Result, ensure};
 use image::RgbaImage;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSImage;
-use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID};
+use objc2_core_graphics::{
+    CGDisplayBounds, CGDisplayIsActive, CGPreflightScreenCaptureAccess, CGWindowListCopyWindowInfo,
+    CGWindowListOption, kCGNullWindowID,
+};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, ns_string};
 use screencapturekit::{
     screenshot_manager::{CGImage, CGImageExt, SCScreenshotManager},
-    shareable_content::SCShareableContent,
+    shareable_content::{SCDisplay, SCShareableContent},
     stream::{configuration::SCStreamConfiguration, content_filter::SCContentFilter},
 };
+use std::sync::Mutex;
 
 pub struct DisplayFrame {
     pub bounds_pt: Rect,
@@ -87,12 +91,16 @@ pub struct WindowAtPoint {
 }
 
 pub struct Capturer {
-    content: SCShareableContent,
+    content: Mutex<SCShareableContent>,
     own_pid: i32,
 }
 
 impl Capturer {
     pub fn prefetch() -> Result<Self> {
+        ensure!(
+            CGPreflightScreenCaptureAccess(),
+            "Screen Recording access is required for ainotate"
+        );
         let content = SCShareableContent::get()
             .context("Screen Recording access is required for ainotate")?;
         ensure!(
@@ -100,32 +108,27 @@ impl Capturer {
             "No display is available to capture"
         );
         Ok(Self {
-            content,
+            content: Mutex::new(content),
             own_pid: std::process::id() as i32,
         })
     }
     pub fn refresh(&mut self) -> Result<()> {
-        self.content = SCShareableContent::get()?;
+        *self.content.get_mut().unwrap() = SCShareableContent::get()?;
         Ok(())
     }
 
     pub fn display_at(&self, p: (f64, f64)) -> Result<DisplayFrame> {
-        let (display, bounds_pt) = self
-            .content
-            .displays()
-            .into_iter()
-            .find_map(|display| {
-                let b = display.frame();
-                let rect = Rect {
-                    x: b.origin.x,
-                    y: b.origin.y,
-                    width: b.size.width,
-                    height: b.size.height,
-                };
-                rect.contains(p).then_some((display, rect))
-            })
-            .context("The pointer is outside the available displays")?;
-        let apps = self.content.applications();
+        let mut content = self.content.lock().unwrap();
+        let (display, bounds_pt) = match current_display_at(&content, p) {
+            Some(display) => display,
+            None => {
+                *content = SCShareableContent::get()?;
+                current_display_at(&content, p)
+                    .context("The pointer is outside the available displays")?
+            }
+        };
+        let apps = content.applications();
+        drop(content);
         let own: Vec<_> = apps
             .iter()
             .filter(|a| a.process_id() == self.own_pid)
@@ -181,6 +184,31 @@ impl Capturer {
             })
         })
     }
+}
+
+fn current_display_at(content: &SCShareableContent, p: (f64, f64)) -> Option<(SCDisplay, Rect)> {
+    content.displays().into_iter().find_map(|display| {
+        let frame = display.frame();
+        let cached = Rect {
+            x: frame.origin.x,
+            y: frame.origin.y,
+            width: frame.size.width,
+            height: frame.size.height,
+        };
+        let id = display.display_id();
+        if !cached.contains(p) || !CGDisplayIsActive(id) {
+            return None;
+        }
+        // Core Graphics reflects monitor changes before the cached ScreenCaptureKit list does.
+        let actual = CGDisplayBounds(id);
+        let current = Rect {
+            x: actual.origin.x,
+            y: actual.origin.y,
+            width: actual.size.width,
+            height: actual.size.height,
+        };
+        (current == cached).then_some((display, cached))
+    })
 }
 
 fn number(dict: &NSDictionary, key: &NSString) -> Option<f64> {

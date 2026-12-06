@@ -8,7 +8,7 @@ pub mod status_item;
 use crate::{
     capture::Capturer,
     ipc::{
-        Origin, Reply, Request,
+        ErrorCode, IpcError, Origin, Reply, Request,
         client::{connect_or_launch, launch_app_bundle},
         server::serve,
     },
@@ -16,6 +16,7 @@ use crate::{
     review::{ActiveReviewInfo, ReviewManager, Ui},
     store::note::Status,
 };
+use anyhow::Context;
 use chrome_control::ChromeControl;
 use dispatch2::DispatchQueue;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState, hotkey::Code};
@@ -30,11 +31,12 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::{
     runtime::{Builder, Handle},
     sync::oneshot,
+    time::timeout,
 };
 
 type Manager = ReviewManager<ChromeControl, AppUi>;
@@ -62,6 +64,45 @@ impl Ui for AppUi {
         });
         rx.await.unwrap_or(false)
     }
+    async fn prepare_review(&self, origin: Origin) -> Result<(), IpcError> {
+        let capture = timeout(Duration::from_secs(5), async {
+            tokio::task::spawn_blocking(Capturer::prefetch).await?
+        })
+        .await
+        .context("Timed out preparing display capture")
+        .and_then(|result| result)
+        .map_err(|error| {
+            let message = format!(
+                "Enable ainotate in System Settings › Privacy & Security › Screen & System Audio Recording. Use + to add ainotate.app if it is missing, then reopen ainotate.\n\n{error}"
+            );
+            if origin != Origin::Menu {
+                let message = message.clone();
+                on_main(move |app| alerts::message(app.mtm, "Screen capture unavailable", &message));
+            }
+            IpcError { code: ErrorCode::InvalidState, message }
+        })?;
+
+        let (tx, rx) = oneshot::channel();
+        on_main(move |app| {
+            if tx.is_closed() {
+                return;
+            }
+            app.capture.replace(Some(Arc::new(capture)));
+            let failures = app.hotkeys.borrow_mut().register(&[
+                (Code::KeyA, HotkeyAction::Annotate),
+                (Code::KeyS, HotkeyAction::FullScreen),
+            ]);
+            app.shortcut_failures.replace(failures);
+            if tx.send(()).is_err() {
+                app.clear_capture();
+            }
+        });
+        // A modal AppKit alert can hold the main queue. Agent calls need a bounded wait.
+        timeout(Duration::from_secs(2), rx).await.ok().and_then(Result::ok).ok_or_else(|| IpcError {
+            code: ErrorCode::InvalidState,
+            message: "ainotate could not register capture shortcuts. Close any open ainotate dialog and try again.".into(),
+        })
+    }
     fn review_changed(&self, _: Option<ActiveReviewInfo>) {
         on_main(App::review_changed);
     }
@@ -78,7 +119,9 @@ pub struct App {
     status: status_item::StatusItem,
     hotkeys: RefCell<Hotkeys>,
     capture: RefCell<Option<Arc<Capturer>>>,
+    shortcut_failures: RefCell<Vec<String>>,
     session: RefCell<Option<Arc<ActiveReviewInfo>>>,
+    note_count_request: Cell<u64>,
     overlay: RefCell<Option<Rc<overlay::Overlay>>>,
     previous: RefCell<Option<Retained<NSRunningApplication>>>,
     freezing: Cell<bool>,
@@ -89,7 +132,7 @@ impl App {
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
             if let Err(error) = manager.start(&url, None, Origin::Menu).await
-                && error.code != crate::ipc::ErrorCode::Declined
+                && error.code != ErrorCode::Declined
             {
                 on_main(move |app| {
                     alerts::message(app.mtm, "Couldn’t start review", &error.message)
@@ -106,6 +149,11 @@ impl App {
             .active_session()
             .is_some_and(|(current, _)| Arc::ptr_eq(&current, session))
     }
+    fn clear_capture(&self) {
+        self.hotkeys.borrow_mut().unregister_all();
+        self.capture.borrow_mut().take();
+        self.shortcut_failures.take();
+    }
     fn review_changed(&self) {
         let next = self.manager.active_session().map(|(session, _)| session);
         if let (Some(old), Some(new)) = (self.session.borrow().as_ref(), next.as_ref())
@@ -115,40 +163,28 @@ impl App {
             return;
         }
         self.close_overlay();
-        self.hotkeys.borrow_mut().unregister_all();
-        self.capture.borrow_mut().take();
+        if next.is_none() {
+            self.clear_capture();
+        }
         *self.session.borrow_mut() = next.clone();
         self.status.update(self.mtm, next.as_deref(), 0);
         self.refresh_status();
-        let Some(session) = next else { return };
-        self.runtime.spawn(async move {
-            let result=tokio::task::spawn_blocking(Capturer::prefetch).await;
-            on_main(move |app| {
-                if !app.current(&session) {return;}
-                match result {
-                    Ok(Ok(capture)) => {
-                        *app.capture.borrow_mut()=Some(Arc::new(capture));
-                        let failures=app.hotkeys.borrow_mut().register(&[(Code::KeyA,HotkeyAction::Annotate),(Code::KeyS,HotkeyAction::FullScreen)]);
-                        if std::env::var("AINOTATE_TRACE").as_deref()==Ok("1") { eprintln!("capture_ready=true"); }
-                        if !failures.is_empty() {alerts::message(app.mtm,"Shortcut unavailable",&failures.join("\n"));}
-                    }
-                    error => {
-                        let reason=match error {Ok(Err(e))=>e.to_string(), Err(e)=>e.to_string(),_=>unreachable!()};
-                        let manager=app.manager.clone();
-                        let observed=manager.clone();
-                        app.runtime.spawn(async move {manager.end_if(||observed.active_session().is_some_and(|(current,_)|Arc::ptr_eq(&current,&session))).await});
-                        alerts::message(app.mtm,"Screen capture unavailable",&format!("Enable ainotate in System Settings › Privacy & Security › Screen & System Audio Recording, then reopen ainotate.\n\n{reason}"));
-                    }
-                }
-            });
-        });
+        if next.is_some() && std::env::var("AINOTATE_TRACE").as_deref() == Ok("1") {
+            eprintln!("capture_ready=true");
+        }
+        let failures = self.shortcut_failures.take();
+        if !failures.is_empty() {
+            alerts::message(self.mtm, "Shortcut unavailable", &failures.join("\n"));
+        }
     }
     pub fn refresh_status(&self) {
+        let request = self.note_count_request.get().wrapping_add(1);
+        self.note_count_request.set(request);
         if let Some((session, store)) = self.manager.active_session() {
             self.runtime.spawn_blocking(move || {
                 match store.list(&[Status::Open, Status::Reopened]) {
                     Ok(notes) => on_main(move |app| {
-                        if app.current(&session) {
+                        if app.note_count_request.get() == request && app.current(&session) {
                             app.status.update(app.mtm, Some(&session), notes.len());
                         }
                     }),
@@ -250,7 +286,9 @@ pub fn run_app() -> ! {
         status: status_item::StatusItem::new(mtm),
         hotkeys: RefCell::default(),
         capture: RefCell::default(),
+        shortcut_failures: RefCell::default(),
         session: RefCell::default(),
+        note_count_request: Cell::default(),
         overlay: RefCell::default(),
         previous: RefCell::default(),
         freezing: Cell::new(false),

@@ -21,6 +21,9 @@ pub trait BrowserControl: Send + Sync + 'static {
 
 pub trait Ui: Send + Sync + 'static {
     fn confirm_switch(&self, active: &Path, requested: &Path) -> impl Future<Output = bool> + Send;
+    fn prepare_review(&self, _origin: Origin) -> impl Future<Output = Result<(), IpcError>> + Send {
+        std::future::ready(Ok(()))
+    }
     fn review_changed(&self, active: Option<ActiveReviewInfo>);
     fn notes_changed(&self) {}
 }
@@ -113,6 +116,11 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
             if let Err(error) = self.browser.launch(&url).await {
                 self.browser.disconnect();
                 return Err(chrome_error(error));
+            }
+            if let Err(error) = self.ui.prepare_review(origin).await {
+                self.browser.disconnect();
+                self.ui.review_changed(None);
+                return Err(error);
             }
 
             let response = review_info(&store, url, false);
