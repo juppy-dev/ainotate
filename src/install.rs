@@ -254,6 +254,22 @@ fn agent_setup(
     Ok(format!("{program} MCP {status}"))
 }
 
+fn links_to_executable(paths: &InstallPaths) -> io::Result<bool> {
+    let target = match fs::read_link(&paths.bin_link) {
+        Ok(target) => paths.bin_link.parent().unwrap().join(target),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(target == paths.exe || target.canonicalize().is_ok_and(|p| p == paths.exe))
+}
+
 fn configure(
     paths: &InstallPaths,
     runner: &dyn CommandRunner,
@@ -272,10 +288,7 @@ fn configure(
         .ok_or_else(|| io::Error::other("The CLI link must have a UTF-8 path."))?;
     let parent = paths.bin_link.parent().unwrap();
     let own_link = match fs::symlink_metadata(&paths.bin_link) {
-        Ok(meta) if meta.is_symlink() => {
-            let target = parent.join(fs::read_link(&paths.bin_link)?);
-            target == paths.exe || target.canonicalize().is_ok_and(|p| p == paths.exe)
-        }
+        Ok(meta) if meta.is_symlink() => links_to_executable(paths)?,
         Ok(_) if enabled => {
             return Err(anyhow::anyhow!(
                 "A file already exists at {bin}. Move it before installing ainotate."
@@ -305,7 +318,7 @@ fn configure(
     for file in files {
         file.write()?;
     }
-    if !enabled && own_link {
+    if !enabled && own_link && links_to_executable(paths)? {
         fs::remove_file(&paths.bin_link)?;
     }
     report.push(if enabled {

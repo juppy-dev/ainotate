@@ -216,3 +216,28 @@ fn install_preserves_edits_made_during_mcp_registration() {
             .starts_with("Updated while installing\n")
     );
 }
+
+#[test]
+fn uninstall_preserves_a_replacement_executable() {
+    struct Replacer<'a>(&'a Path, Runner);
+    impl CommandRunner for Replacer<'_> {
+        fn run(&self, program: &str, args: &[&str]) -> io::Result<bool> {
+            if program == "codex" && args[1] == "remove" {
+                fs::remove_file(self.0)?;
+                fs::write(self.0, "replacement")?;
+            }
+            self.1.run(program, args)
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = paths(temp.path());
+    let runner = Runner::default();
+    install(&paths, &runner, &Login::default()).unwrap();
+    uninstall(
+        &paths,
+        &Replacer(&paths.bin_link, runner),
+        &Login::default(),
+    )
+    .unwrap();
+    assert_eq!(fs::read(&paths.bin_link).unwrap(), b"replacement");
+}
