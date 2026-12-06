@@ -64,6 +64,13 @@ fn omits_absent_sections_and_fields() {
 }
 
 #[test]
+fn preserves_trailing_newline_in_final_frontmatter_scalar() {
+    let mut n = sample();
+    n.front.source.as_mut().unwrap().component = Some("Hero\n".into());
+    assert_eq!(Note::parse(&n.render()).unwrap(), n);
+}
+
+#[test]
 fn roundtrips_text_with_reserved_headings() {
     let mut n = sample();
     n.text = "Fix this\n## Agent\n---\n## Follow-ups\nend".into();

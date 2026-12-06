@@ -106,13 +106,17 @@ pub enum NoteFormatError {
 
 impl Note {
     pub fn parse(markdown: &str) -> Result<Self, NoteFormatError> {
-        let (yaml, markdown) = markdown
+        let contents = markdown
             .strip_prefix("---\n")
-            .and_then(|markdown| markdown.split_once("\n---\n"))
             .ok_or(NoteFormatError::MissingFrontmatter)?;
+        let closing = contents
+            .find("\n---\n")
+            .ok_or(NoteFormatError::MissingFrontmatter)?;
+        // The final newline can be part of a YAML block scalar.
+        let (yaml, closing_and_body) = contents.split_at(closing + 1);
         let front = serde_yaml_ng::from_str(yaml)?;
 
-        let (text, next) = parse_text(markdown);
+        let (text, next) = parse_text(&closing_and_body["---\n".len()..]);
         let (agent, next) = match next {
             Some((AGENT_HEADING, markdown)) => {
                 let (agent, next) = parse_text(markdown);
