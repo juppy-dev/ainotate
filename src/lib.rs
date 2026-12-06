@@ -2,6 +2,7 @@ pub mod cli;
 pub mod geom;
 pub mod imaging;
 pub mod ipc;
+pub mod mcp;
 pub mod paths;
 pub mod review;
 pub mod store;

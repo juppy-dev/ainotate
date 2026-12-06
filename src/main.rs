@@ -6,7 +6,7 @@ fn main() -> Result<()> {
     match Cli::parse().command() {
         Command::App => println!("ainotate"),
         Command::Review { .. } => bail!("The review command is not implemented yet."),
-        Command::Mcp => bail!("The MCP server is not implemented yet."),
+        Command::Mcp => ainotate::mcp::run_stdio()?,
         Command::Install => bail!("The install command is not implemented yet."),
         Command::Uninstall => bail!("The uninstall command is not implemented yet."),
     }
