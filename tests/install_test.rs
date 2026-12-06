@@ -1,11 +1,5 @@
 use ainotate::install::*;
-use std::{
-    cell::RefCell,
-    collections::BTreeSet,
-    fs, io,
-    os::unix::fs::symlink,
-    path::Path,
-};
+use std::{cell::RefCell, collections::BTreeSet, fs, io, os::unix::fs::symlink, path::Path};
 
 #[test]
 fn upsert_is_idempotent() {
@@ -193,4 +187,32 @@ fn uninstall_restores_files_and_removes_registration() {
     assert!(fs::symlink_metadata(&paths.bin_link).is_err());
     assert!(runner.registered.borrow().is_empty());
     assert!(!*login.0.borrow());
+}
+
+#[test]
+fn install_preserves_edits_made_during_mcp_registration() {
+    struct Editor<'a>(&'a Path, Runner);
+    impl CommandRunner for Editor<'_> {
+        fn run(&self, program: &str, args: &[&str]) -> io::Result<bool> {
+            if program == "claude" && args[1] == "get" {
+                fs::write(self.0, "Updated while installing\n")?;
+            }
+            self.1.run(program, args)
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = paths(temp.path());
+    write_file(&paths.claude_md, b"Original\n");
+    let editor = Editor(&paths.claude_md, Runner::default());
+    assert!(install(&paths, &editor, &Login::default()).is_err());
+    assert_eq!(
+        fs::read(&paths.claude_md).unwrap(),
+        b"Updated while installing\n"
+    );
+    install(&paths, &editor.1, &Login::default()).unwrap();
+    assert!(
+        fs::read_to_string(&paths.claude_md)
+            .unwrap()
+            .starts_with("Updated while installing\n")
+    );
 }

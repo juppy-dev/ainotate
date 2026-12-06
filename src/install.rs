@@ -170,6 +170,13 @@ struct InstructionFile {
 }
 
 impl InstructionFile {
+    fn read(path: &Path) -> io::Result<String> {
+        match fs::read_to_string(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+            result => result,
+        }
+    }
+
     fn prepare(path: &Path, enabled: bool) -> Result<Self, InstallError> {
         // Follow a user's symlink before atomic replacement, including a dangling link to a new file.
         let path = match fs::symlink_metadata(path) {
@@ -183,11 +190,7 @@ impl InstructionFile {
             }
             _ => path.to_owned(),
         };
-        let before = match fs::read_to_string(&path) {
-            Ok(value) => value,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error.into()),
-        };
+        let before = Self::read(&path)?;
         let edit = if enabled { upsert_block } else { remove_block };
         let after = edit(&before).map_err(|_| InstallError::MismatchedMarkers {
             location: path.display().to_string(),
@@ -211,6 +214,13 @@ impl InstructionFile {
         }
         temp.write_all(self.after.as_bytes())?;
         temp.as_file().sync_all()?;
+        // The agent CLIs can take seconds. Preserve edits made while setup was running.
+        if Self::read(&self.path)? != self.before {
+            return Err(io::Error::other(format!(
+                "{} changed during setup. Run the command again to apply the change to the latest file.",
+                self.path.display()
+            )));
+        }
         temp.persist(&self.path)?;
         Ok(())
     }
