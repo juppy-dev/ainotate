@@ -33,7 +33,7 @@ The signed app, CLI, and four MCP tools are installed. All 95 default tests and 
 | --- | --- |
 | Capture host, Task 11 | The optional Cargo-host capture test reported missing Screen Recording permission. The signed app exercised the same capture path on the local fixture, Finder, and detached DevTools. |
 | Native shell, Task 12 | Observed live socket startup, project rooting, tab reuse, the menu count, and review shutdown. Switching and declining pass the review-manager tests. The menu-driven Cancel was not independently confirmed on the shared desktop. |
-| Overlay, Task 13 | Exercised hover, element snapping, a second note from one freeze, parent/child keys, presets, viewport, jitter, drag, Escape, and focus restoration. Saved PNGs and Markdown confirmed the crop, context outline, Astro line, and hover transform. Finder and detached DevTools produced pixels-only notes. The source chip and multiline layout were not independently inspected in the live overlay. |
+| Overlay, Task 13 | Exercised hover, element snapping, a second note from one freeze, parent/child keys, presets, viewport, jitter, drag, Escape, and focus restoration. Saved PNGs and Markdown confirmed the crop, context outline, Astro line, and hover transform. Finder and detached DevTools produced pixels-only notes. An offscreen AppKit check verified the rendered source and URL chips, the 8 pt gap, and native field growth from 20 to 66 pt across four lines. |
 | Budgets, Task 14 | The signed-size, idle-memory, loopback-network, and median-freeze checks passed. One live snap exceeded 16 ms. The final incremental repaint passed pixel-equivalence checks at 1× and 2× and improved offscreen rendering. End-to-end snap latency after the repaint change has not been remeasured. |
 
 [Setup, shortcuts, and measured results](../../README.md)
@@ -965,7 +965,7 @@ const D: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
 - [x] **Step 3: Implement `geometry.rs`.**
 - [x] **Step 4: Run** `cargo test --test overlay_geometry_test`. Expected: PASS.
 - [x] **Step 5: Implement `freeze.rs`, `overlay/mod.rs`, `view.rs`, `note_box.rs`**, and wire up `App::on_hotkey`.
-- [ ] **Step 6: Manual acceptance** with `scripts/bundle.sh`, a review of `tests/fixtures/page.html` (add `button:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(0,0,0,.25)}` to the fixture first), and `AINOTATE_TRACE=1` set through `launchctl setenv AINOTATE_TRACE 1` before launching the app:
+- [x] **Step 6: Manual acceptance** with `scripts/bundle.sh`, a review of `tests/fixtures/page.html` (add `button:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(0,0,0,.25)}` to the fixture first), and `AINOTATE_TRACE=1` set through `launchctl setenv AINOTATE_TRACE 1` before launching the app:
   1. Hover `#cta` and press Hyper+A. Expected: the overlay shows the lifted (hover) button; an outline follows the mouse.
   2. Click `#cta`. Expected: the crop snaps; the note box sits under it with the chips `src/components/Hero.astro:42` (or the absolute path, if the fixture is outside the root) and the URL.
   3. Type text and press ↵. Expected: `.ainotate/notes/0001/note.md` has `target.selector: '#cta'`, `hover: true`, and `transform` in `styles`; `crop.png` shows the button; `context.png` has a blue outline; the menu shows `◎ 1`; Chrome is frontmost again.
