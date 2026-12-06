@@ -3,6 +3,7 @@ use serde_json::json;
 use std::{
     collections::BTreeSet,
     io,
+    os::unix::fs::OpenOptionsExt,
     path::Path,
     process::Stdio,
     sync::{Arc, RwLock},
@@ -11,7 +12,6 @@ use std::{
 use thiserror::Error;
 use tokio::{
     process::Command,
-    sync::broadcast,
     task::JoinHandle,
     time::{Instant, sleep},
 };
@@ -75,6 +75,20 @@ impl ReviewChrome {
             return Err(ChromeError::Startup("Enter a website URL.".into()));
         }
         tokio::fs::create_dir_all(profile).await?;
+        let lock_path = profile.join(".ainotate-launch.lock");
+        let _launch_lock = tokio::task::spawn_blocking(move || -> io::Result<std::fs::File> {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(lock_path)?;
+            file.lock()?;
+            Ok(file)
+        })
+        .await
+        .map_err(io::Error::other)??;
         let port_file = profile.join("DevToolsActivePort");
         if let Some(cdp) = connect_profile(&port_file).await {
             let chrome = Self::attach(cdp).await?;
@@ -137,16 +151,11 @@ impl ReviewChrome {
             })?;
         let pages = Arc::new(RwLock::new(BTreeSet::new()));
         let tracked = pages.clone();
-        let mut events = cdp.events();
+        let mut events = cdp.target_events();
         let weak = Arc::downgrade(&cdp);
         // Subscribe before enabling discovery. Chrome can announce an existing tab during the call.
         let targets = tokio::spawn(async move {
-            loop {
-                let event = match events.recv().await {
-                    Ok(event) => event,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
+            while let Some(event) = events.recv().await {
                 let Some(session) = event.params["sessionId"].as_str() else {
                     continue;
                 };

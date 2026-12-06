@@ -37,6 +37,7 @@ type Response = Result<Value, CdpError>;
 struct Connection {
     pending: Mutex<HashMap<u64, oneshot::Sender<Response>>>,
     events: broadcast::Sender<CdpEvent>,
+    targets: Mutex<Option<mpsc::UnboundedSender<CdpEvent>>>,
     closed: watch::Sender<bool>,
 }
 
@@ -44,6 +45,7 @@ impl Connection {
     fn close(&self) {
         self.closed.send_replace(true);
         self.pending.lock().unwrap().clear();
+        self.targets.lock().unwrap().take();
     }
 
     fn receive(&self, message: Value) {
@@ -63,11 +65,19 @@ impl Connection {
                 let _ = tx.send(result);
             }
         } else if let Some(method) = message["method"].as_str() {
-            let _ = self.events.send(CdpEvent {
+            let event = CdpEvent {
                 session_id: message["sessionId"].as_str().map(str::to_owned),
                 method: method.into(),
                 params: message["params"].clone(),
-            });
+            };
+            if matches!(
+                method,
+                "Target.attachedToTarget" | "Target.detachedFromTarget"
+            ) && let Some(targets) = self.targets.lock().unwrap().as_ref()
+            {
+                let _ = targets.send(event.clone());
+            }
+            let _ = self.events.send(event);
         }
     }
 }
@@ -111,6 +121,7 @@ impl Cdp {
         let connection = Arc::new(Connection {
             pending: Mutex::new(HashMap::new()),
             events: broadcast::channel(4096).0,
+            targets: Mutex::new(None),
             closed,
         });
         let reader_state = connection.clone();
@@ -147,6 +158,13 @@ impl Cdp {
             writer,
             next_id: AtomicU64::new(1),
         }))
+    }
+
+    pub(super) fn target_events(&self) -> mpsc::UnboundedReceiver<CdpEvent> {
+        // A lost attach notification would leave the new tab waiting for its debugger forever.
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *self.connection.targets.lock().unwrap() = Some(sender);
+        receiver
     }
 
     pub fn events(&self) -> broadcast::Receiver<CdpEvent> {
@@ -203,5 +221,34 @@ impl Cdp {
 impl Drop for Cdp {
     fn drop(&mut self) {
         self.connection.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_notifications_survive_unread_page_events() {
+        let (targets, mut inbox) = mpsc::unbounded_channel();
+        let connection = Connection {
+            pending: Mutex::new(HashMap::new()),
+            events: broadcast::channel(4).0,
+            targets: Mutex::new(Some(targets)),
+            closed: watch::channel(false).0,
+        };
+        connection
+            .receive(json!({"method":"Target.attachedToTarget","params":{"sessionId":"page"}}));
+        for _ in 0..100 {
+            connection.receive(json!({"method":"Page.frameResized","params":{}}));
+        }
+        connection
+            .receive(json!({"method":"Target.detachedFromTarget","params":{"sessionId":"page"}}));
+        assert_eq!(inbox.try_recv().unwrap().method, "Target.attachedToTarget");
+        assert_eq!(
+            inbox.try_recv().unwrap().method,
+            "Target.detachedFromTarget"
+        );
+        assert!(inbox.try_recv().is_err());
     }
 }

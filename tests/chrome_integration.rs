@@ -85,6 +85,23 @@ async fn stale_port_file_relaunches() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "opens an isolated installed Chrome"]
+async fn concurrent_launches_share_new_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("profile");
+    let (first, second) = tokio::join!(
+        ReviewChrome::launch_or_reuse(&profile, "about:blank"),
+        ReviewChrome::launch_or_reuse(&profile, "about:blank")
+    );
+    let first = first.unwrap();
+    let other_pid = second.as_ref().ok().map(|chrome| chrome.browser_pid);
+    let port_exists = profile.join("DevToolsActivePort").is_file();
+    let _ = first.cdp.call(None, "Browser.close", json!({})).await;
+    assert_eq!(other_pid, Some(first.browser_pid));
+    assert!(port_exists);
+}
+
 async fn backend(chrome: &ReviewChrome, session: &str, selector: &str) -> i64 {
     let expression = format!(
         "document.querySelector({})",
