@@ -240,6 +240,26 @@ fn project_root_of_subdir_is_repo_root() {
 }
 
 #[test]
+fn opening_missing_paths_uses_the_same_root_each_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let repo = base.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git_init(&repo);
+    let nested = repo.join("missing/subdir");
+    for _ in 0..2 {
+        assert_eq!(NoteStore::open(&nested).unwrap().root(), repo);
+    }
+    assert!(!nested.exists());
+
+    let inbox = base.join(".ainotate/inbox");
+    for _ in 0..2 {
+        assert_eq!(NoteStore::open(&inbox).unwrap().root(), inbox);
+    }
+    assert!(inbox.join(".ainotate/state.json").is_file());
+}
+
+#[test]
 fn git_exclude_added_once() {
     let dir = tempfile::tempdir().unwrap();
     git_init(dir.path());

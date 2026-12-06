@@ -8,10 +8,25 @@ use std::{
 };
 
 pub fn project_root(dir: &Path) -> PathBuf {
-    let root = git_path(dir, &["--show-toplevel"]).ok().flatten();
-    root.and_then(|path| path.canonicalize().ok())
-        .or_else(|| dir.canonicalize().ok())
-        .unwrap_or_else(|| dir.to_owned())
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+    let Some((ancestor, mut canonical)) = dir
+        .ancestors()
+        .find_map(|path| path.canonicalize().ok().map(|canonical| (path, canonical)))
+    else {
+        return dir;
+    };
+    if let Some(root) = git_path(&canonical, &["--show-toplevel"])
+        .ok()
+        .flatten()
+        .and_then(|root| root.canonicalize().ok())
+    {
+        return root;
+    }
+    canonical.extend(
+        dir.strip_prefix(ancestor)
+            .expect("path starts with its ancestor"),
+    );
+    canonical
 }
 
 pub fn ensure_git_exclude(root: &Path) -> io::Result<bool> {
