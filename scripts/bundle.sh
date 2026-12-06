@@ -2,13 +2,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-identity="${AINOTATE_SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development/ && !found {print $2; found = 1}')}"
-if [[ -z "$identity" || "$identity" == "-" ]]; then
-    echo "A signing identity is required. Set AINOTATE_SIGN_ID or add an Apple Development identity to the keychain." >&2
+identity=$(security find-identity -v -p codesigning | awk -F '"' -v requested="${AINOTATE_SIGN_ID:-}" '
+    $2 ~ /^Apple Development: / {
+        split($1, fields, " ")
+        hash = fields[2]
+        if (!found && (requested == "" || requested == $2 || tolower(requested) == tolower(hash))) {
+            print hash
+            found = 1
+        }
+    }
+')
+if [[ -z "$identity" ]]; then
+    echo "A valid Apple Development identity is required. Set AINOTATE_SIGN_ID to its full name or SHA-1 hash." >&2
     exit 1
 fi
 
-cargo build --release --locked --target-dir target
+host_target=$(rustc --version --verbose | awk '$1 == "host:" {print $2}')
+cargo build --release --locked --bin ainotate --target "$host_target" --target-dir target
 build_stage=$(mktemp -d target/.ainotate.XXXXXX)
 install_stage=""
 cleanup() {
@@ -19,10 +29,10 @@ trap cleanup EXIT
 
 app="$build_stage/ainotate.app"
 mkdir -p "$app/Contents/MacOS"
-cp target/release/ainotate "$app/Contents/MacOS/ainotate"
+cp "target/$host_target/release/ainotate" "$app/Contents/MacOS/ainotate"
 cp bundle/Info.plist "$app/Contents/Info.plist"
 codesign --force --sign "$identity" "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.CN] = "Apple Development: "*' "$app"
 
 # Both bundles are staged on their destination volume before the old copy moves.
 publish() {
