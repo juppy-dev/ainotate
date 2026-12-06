@@ -25,6 +25,19 @@
 - Source links for Astro only.
 - Menu-started reviews always go to the inbox.
 
+## Delivery record · 2026-12-07
+
+The signed app, CLI, and four MCP tools are installed. All 95 default tests and eight opt-in tests against isolated Chrome profiles passed. Both agent registrations and byte-for-byte install/uninstall on the existing global files passed. Claude Code and Codex each fixed two notes captured from the Studio North page, then persisted their summaries. The source fixture and user projects were untouched by those edits.
+
+| Acceptance item | Evidence |
+| --- | --- |
+| Capture host, Task 11 | The optional Cargo-host capture test reported missing Screen Recording permission. The signed app exercised the same capture path on the local fixture, Finder, and detached DevTools. |
+| Native shell, Task 12 | Observed live socket startup, project rooting, tab reuse, the menu count, and review shutdown. Switching and declining pass the review-manager tests. The menu-driven Cancel was not independently confirmed on the shared desktop. |
+| Overlay, Task 13 | Exercised hover, element snapping, a second note from one freeze, parent/child keys, presets, viewport, jitter, drag, Escape, and focus restoration. Saved PNGs and Markdown confirmed the crop, context outline, Astro line, and hover transform. Finder and detached DevTools produced pixels-only notes. The source chip and multiline layout were not independently inspected in the live overlay. |
+| Budgets, Task 14 | The signed-size, idle-memory, loopback-network, and median-freeze checks passed. One live snap exceeded 16 ms. The final incremental repaint passed pixel-equivalence checks at 1× and 2× and improved offscreen rendering. End-to-end snap latency after the repaint change has not been remeasured. |
+
+[Setup, shortcuts, and measured results](../../README.md)
+
 ## Global Constraints
 
 - **Platform:** macOS 15.2+ APIs. Developed on macOS 27.0.1, Apple Silicon. No Accessibility permission. Only Screen Recording, granted to `ainotate.app`.
@@ -115,7 +128,7 @@ tests/fixtures/page.html          fixture page for Chrome integration tests
   - `paths::Paths { home, socket, chrome_profile, inbox }`, with `Paths::new(home: PathBuf)` and `Paths::from_env()` (honors `AINOTATE_HOME`, `AINOTATE_SOCKET`)
   - `geom::Rect { x: f64, y: f64, width: f64, height: f64 }` (Serialize/Deserialize, Copy, PartialEq), with `contains((f64,f64)) -> bool`, `intersects(&Rect) -> bool` and `approx_eq(&Rect, tol: f64) -> bool`
 
-- [ ] **Step 1: Create the crate and add dependencies**
+- [x] **Step 1: Create the crate and add dependencies**
 
 ```bash
 cargo init --name ainotate
@@ -134,7 +147,7 @@ cargo add --dev tempfile
 
 If a feature name is rejected, look it up in that crate's README and keep the intent: rmcp needs a stdio server; screencapturekit needs the 15.2 APIs.
 
-- [ ] **Step 2: Write the failing tests** in `tests/cli_test.rs`
+- [x] **Step 2: Write the failing tests** in `tests/cli_test.rs`
 
 ```rust
 use ainotate::{cli::{Cli, Command, normalize_url}, paths::Paths, geom::Rect};
@@ -174,14 +187,14 @@ fn rect_contains_and_intersects() {
 }
 ```
 
-- [ ] **Step 3: Run** `cargo test --test cli_test`. Expected: FAIL (modules missing).
+- [x] **Step 3: Run** `cargo test --test cli_test`. Expected: FAIL (modules missing).
 
-- [ ] **Step 4: Implement `cli.rs`, `paths.rs`, `geom.rs`, `lib.rs`, and a `main.rs` that dispatches** (each arm can `todo!()` for now except `App`, which prints and exits).
+- [x] **Step 4: Implement `cli.rs`, `paths.rs`, `geom.rs`, `lib.rs`, and a `main.rs` that dispatches** (each arm can `todo!()` for now except `App`, which prints and exits).
   - `Rect::contains` uses a half-open right/bottom edge.
 
-- [ ] **Step 5: Run** `cargo test --test cli_test`. Expected: PASS.
+- [x] **Step 5: Run** `cargo test --test cli_test`. Expected: PASS.
 
-- [ ] **Step 6: Write `bundle/Info.plist` and `scripts/bundle.sh`**
+- [x] **Step 6: Write `bundle/Info.plist` and `scripts/bundle.sh`**
   - Plist keys: `CFBundleIdentifier` = `dev.ainotate.app`, `CFBundleName` = `ainotate`, `CFBundleExecutable` = `ainotate`, `CFBundlePackageType` = `APPL`, `CFBundleShortVersionString` = `0.1.0`, `LSMinimumSystemVersion` = `15.2`, `LSUIElement` = true.
   - The script does:
     1. `cargo build --release`
@@ -190,12 +203,12 @@ fn rect_contains_and_intersects() {
     4. `rm -rf ~/Applications/ainotate.app && cp -R target/ainotate.app ~/Applications/`
   - Exit non-zero with a message if no identity is found.
 
-- [ ] **Step 7: Verify the bundle**
+- [x] **Step 7: Verify the bundle**
 
 Run: `scripts/bundle.sh && codesign --verify --strict ~/Applications/ainotate.app && ~/Applications/ainotate.app/Contents/MacOS/ainotate --help`
 Expected: no codesign output. The help lists `review`, `mcp`, `install`, `uninstall`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add Cargo.toml Cargo.lock src/main.rs src/lib.rs src/cli.rs src/paths.rs src/geom.rs bundle/Info.plist scripts/bundle.sh tests/cli_test.rs
@@ -227,7 +240,7 @@ git commit -m "feat(cli): scaffold ainotate binary, paths, and signed app bundle
 - In `text` and `agent`, a line equal to `## Agent` or `## Follow-ups` is written with a leading backslash (`\## Agent`), and parse removes it. This makes text round-trip exactly.
 - Newlines inside a follow-up `text` are replaced with spaces when rendering.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 use ainotate::store::note::*;
@@ -282,10 +295,10 @@ fn missing_frontmatter_is_error() {
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test --test note_format_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/store/note.rs`** with `serde_yaml_ng` for the frontmatter. Parse sections by splitting on unescaped heading lines only.
-- [ ] **Step 4: Run** `cargo test --test note_format_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with `git add src/store tests/note_format_test.rs src/lib.rs` and the message `feat(store): add note model and note.md format`
+- [x] **Step 2: Run** `cargo test --test note_format_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/store/note.rs`** with `serde_yaml_ng` for the frontmatter. Parse sections by splitting on unescaped heading lines only.
+- [x] **Step 4: Run** `cargo test --test note_format_test`. Expected: PASS.
+- [x] **Step 5: Commit** with `git add src/store tests/note_format_test.rs src/lib.rs` and the message `feat(store): add note model and note.md format`
 
 ---
 
@@ -309,7 +322,7 @@ fn missing_frontmatter_is_error() {
     - context = viewport fitted to 1568, with the crop outlined (scaled), stroke 3, color `[10,132,255,255]`
     - viewport stays at native resolution
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn crop_clamps_to_bounds() {
@@ -337,10 +350,10 @@ fn missing_frontmatter_is_error() {
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test --test imaging_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/imaging.rs`.**
-- [ ] **Step 4: Run** `cargo test --test imaging_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with message `feat(imaging): add crop, fit, outline, and note image preparation`
+- [x] **Step 2: Run** `cargo test --test imaging_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/imaging.rs`.**
+- [x] **Step 4: Run** `cargo test --test imaging_test`. Expected: PASS.
+- [x] **Step 5: Commit** with message `feat(imaging): add crop, fit, outline, and note image preparation`
 
 ---
 
@@ -370,7 +383,7 @@ fn missing_frontmatter_is_error() {
     - `resolve(&self, id, summary: &str) -> Result<Status, _>`: allowed from `Open` or `Reopened`; sets `Resolved` and the agent section
 - `state.json` is written to a temp file and renamed.
 
-- [ ] **Step 1: Write the failing tests.** The helper `fake_new_note(text)` builds `PreparedImages` from three 1×1 PNGs made with `imaging::encode_png`.
+- [x] **Step 1: Write the failing tests.** The helper `fake_new_note(text)` builds `PreparedImages` from three 1×1 PNGs made with `imaging::encode_png`.
 
 ```rust
 #[test] fn create_allocates_sequential_ids_and_writes_files() {
@@ -401,10 +414,10 @@ fn missing_frontmatter_is_error() {
 #[test] fn git_exclude_added_once() { /* git init; ensure twice; exclude file has exactly one ".ainotate/" line */ }
 ```
 
-- [ ] **Step 2: Run** `cargo test --test store_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/store/mod.rs` and `src/store/project.rs`.**
-- [ ] **Step 4: Run** `cargo test --test store_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with message `feat(store): add NoteStore with ids, status transitions, and git exclude`
+- [x] **Step 2: Run** `cargo test --test store_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/store/mod.rs` and `src/store/project.rs`.**
+- [x] **Step 4: Run** `cargo test --test store_test`. Expected: PASS.
+- [x] **Step 5: Commit** with message `feat(store): add NoteStore with ids, status transitions, and git exclude`
 
 ---
 
@@ -438,11 +451,11 @@ fn missing_frontmatter_is_error() {
   - `client::connect_or_launch(path, launch: impl FnOnce() -> io::Result<()>) -> io::Result<Client>`: polls every 100 ms for up to 5 s
   - `client::launch_app_bundle() -> io::Result<()>`: canonicalizes `current_exe`, requires `…/X.app/Contents/MacOS/ainotate`, then runs `open -g -a <X.app>`
 
-- [ ] **Step 1: Write the failing tests:** `ping_roundtrips_over_socket`, `error_wire_shape_is_exact` (serialize `IpcError{AlreadyActive,"x"}` → `{"ok":false,"error":{"code":"already_active","message":"x"}}`), `stale_socket_file_is_replaced` (create a plain file at the path; `serve` still binds), and `connect_or_launch_invokes_launch_then_connects` (the launch closure spawns `serve` in the background; the call succeeds; launch ran exactly once).
-- [ ] **Step 2: Run** `cargo test --test ipc_test`. Expected: FAIL.
-- [ ] **Step 3: Implement** with `tokio::net::UnixListener` / `UnixStream` and `BufReader::lines()`.
-- [ ] **Step 4: Run** `cargo test --test ipc_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with message `feat(ipc): add JSON-lines socket protocol, server, and client`
+- [x] **Step 1: Write the failing tests:** `ping_roundtrips_over_socket`, `error_wire_shape_is_exact` (serialize `IpcError{AlreadyActive,"x"}` → `{"ok":false,"error":{"code":"already_active","message":"x"}}`), `stale_socket_file_is_replaced` (create a plain file at the path; `serve` still binds), and `connect_or_launch_invokes_launch_then_connects` (the launch closure spawns `serve` in the background; the call succeeds; launch ran exactly once).
+- [x] **Step 2: Run** `cargo test --test ipc_test`. Expected: FAIL.
+- [x] **Step 3: Implement** with `tokio::net::UnixListener` / `UnixStream` and `BufReader::lines()`.
+- [x] **Step 4: Run** `cargo test --test ipc_test`. Expected: PASS.
+- [x] **Step 5: Commit** with message `feat(ipc): add JSON-lines socket protocol, server, and client`
 
 ---
 
@@ -481,7 +494,7 @@ fn missing_frontmatter_is_error() {
 - `ListNotes`, `GetNote` and `ResolveNote` work whether or not a review is active. They go through `store_for(project_dir)`.
 - `ResolveNote` returns `after_shot: false` in M1.
 
-- [ ] **Step 1: Write the failing tests** using a `FakeBrowser` (records calls, can be set to fail) and a `FakeUi` (configurable confirm answer, records `review_changed` calls):
+- [x] **Step 1: Write the failing tests** using a `FakeBrowser` (records calls, can be set to fail) and a `FakeUi` (configurable confirm answer, records `review_changed` calls):
   - `start_sets_active_and_launches`
   - `same_project_reuses_and_opens_tab`
   - `agent_start_with_other_active_fails_fast`: asserts `code == AlreadyActive` and that `FakeUi` was never asked
@@ -490,10 +503,10 @@ fn missing_frontmatter_is_error() {
   - `browser_failure_leaves_no_active_review`
   - `subdir_project_dir_maps_to_repo_root`: `git init` a temp repo, start with `root/apps/web`, assert `active().project_root == root`
   - `notes_api_works_without_active_review`: create through `store_for(...).create`, then `handle(ListNotes)` and `handle(ResolveNote)`
-- [ ] **Step 2: Run** `cargo test --test review_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/review.rs`.** Use a `tokio::sync::Mutex` around the active state so concurrent starts are serialized.
-- [ ] **Step 4: Run** `cargo test --test review_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with message `feat(review): add review lifecycle manager and IPC handler`
+- [x] **Step 2: Run** `cargo test --test review_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/review.rs`.** Use a `tokio::sync::Mutex` around the active state so concurrent starts are serialized.
+- [x] **Step 4: Run** `cargo test --test review_test`. Expected: PASS.
+- [x] **Step 5: Commit** with message `feat(review): add review lifecycle manager and IPC handler`
 
 ---
 
@@ -532,20 +545,20 @@ Workflow: after you finish frontend changes the user can see in a browser, offer
 On "done", call list_notes and handle notes in id order: get_note, fix the code, then resolve_note with a one-sentence summary of what changed. If you can't act on a note confidently, leave it open and ask about all skipped notes together at the end. Finish by saying how many notes you resolved.
 ```
 
-- [ ] **Step 1: Write the failing unit tests** in `tests/mcp_test.rs` with a `FakeApi` that records requests and returns canned replies. A `NoteDetail` points at temp PNGs.
+- [x] **Step 1: Write the failing unit tests** in `tests/mcp_test.rs` with a `FakeApi` that records requests and returns canned replies. A `NoteDetail` points at temp PNGs.
   - `get_note_returns_text_then_two_png_images`: 3 content items; items 1 and 2 are images with `image/png`; the text contains `crop: <path>`.
   - `list_notes_defaults_to_open_and_reopened`
   - `start_review_sends_agent_origin`
   - `already_active_maps_to_tool_error`: `is_error == Some(true)` and the text starts with `A review of`.
-- [ ] **Step 2: Write the failing stdio test** in `tests/mcp_stdio_test.rs`:
+- [x] **Step 2: Write the failing stdio test** in `tests/mcp_stdio_test.rs`:
   1. Serve a test `Handler` on a temp socket.
   2. Spawn `env!("CARGO_BIN_EXE_ainotate") mcp` with `AINOTATE_SOCKET` set.
   3. Write `initialize`, `notifications/initialized` and `tools/list` JSON-RPC lines.
   4. Assert the tool names are exactly `{start_review, list_notes, get_note, resolve_note}`, and the initialize result's `instructions == SERVER_INSTRUCTIONS`.
-- [ ] **Step 3: Run** `cargo test --test mcp_test --test mcp_stdio_test`. Expected: FAIL.
-- [ ] **Step 4: Implement `src/mcp.rs`** with rmcp's tool macros and stdio transport. Add JSON Schema descriptions to each argument, e.g. `project_dir: "Absolute path of the project (repo) the notes belong to"`.
-- [ ] **Step 5: Run** both tests. Expected: PASS.
-- [ ] **Step 6: Commit** with message `feat(mcp): expose review notes to agents over MCP stdio`
+- [x] **Step 3: Run** `cargo test --test mcp_test --test mcp_stdio_test`. Expected: FAIL.
+- [x] **Step 4: Implement `src/mcp.rs`** with rmcp's tool macros and stdio transport. Add JSON Schema descriptions to each argument, e.g. `project_dir: "Absolute path of the project (repo) the notes belong to"`.
+- [x] **Step 5: Run** both tests. Expected: PASS.
+- [x] **Step 6: Commit** with message `feat(mcp): expose review notes to agents over MCP stdio`
 
 ---
 
@@ -589,7 +602,7 @@ On "done", call list_notes and handle notes in id order: get_note, fix the code,
 - On "done": go through `list_notes` in order with `get_note`, fix, then `resolve_note` saying what changed. Skip notes you can't act on confidently and ask about them together at the end.
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn upsert_is_idempotent() {
@@ -620,10 +633,10 @@ Also write these, using a `FakeRunner` that keeps a set of registered servers (`
 - `install_aborts_on_mismatched_markers_without_writing`: the file content is unchanged.
 - `uninstall_restores_files_and_removes_registration`
 
-- [ ] **Step 2: Run** `cargo test --test install_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/install.rs`.** Validate both files before writing either, so a refusal leaves everything untouched.
-- [ ] **Step 4: Run** `cargo test --test install_test`. Expected: PASS.
-- [ ] **Step 5: Commit** with message `feat(install): add idempotent agent setup and uninstall`
+- [x] **Step 2: Run** `cargo test --test install_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/install.rs`.** Validate both files before writing either, so a refusal leaves everything untouched.
+- [x] **Step 4: Run** `cargo test --test install_test`. Expected: PASS.
+- [x] **Step 5: Commit** with message `feat(install): add idempotent agent setup and uninstall`
 
 ---
 
@@ -664,16 +677,16 @@ Spike lessons:
 - Always use the DevToolsActivePort file and the WebSocket, never HTTP `/json`.
 - If HTTP is ever used, the `Host` header must include the port.
 
-- [ ] **Step 1: Write the failing unit tests** (`tests/cdp_test.rs`). Each test starts a fake WebSocket server on `127.0.0.1:0` with `tokio_tungstenite::accept_async`.
+- [x] **Step 1: Write the failing unit tests** (`tests/cdp_test.rs`). Each test starts a fake WebSocket server on `127.0.0.1:0` with `tokio_tungstenite::accept_async`.
   - `call_resolves_amid_event_flood`: for each request, the server sends 2,000 `Animation.animationStarted` events, then the response. `call` returns the result, and a subscriber receives ≥ 2,000 events. This is the regression test for the spike hang.
   - `call_includes_session_id_when_given`: the server asserts the request JSON has `"sessionId":"S1"`.
   - `call_times_out`: the server never replies. `call_with_timeout(.., 200ms)` gives `Timeout`.
   - `protocol_error_surfaces`: the reply `{"id":1,"error":{"code":-32000,"message":"x"}}` gives `Protocol{code:-32000,..}`.
   - `chrome_args_exact`, `parse_port_ok_and_garbage`.
-- [ ] **Step 2: Run** `cargo test --test cdp_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `cdp.rs` and `launch.rs`.**
-- [ ] **Step 4: Run** `cargo test --test cdp_test`. Expected: PASS.
-- [ ] **Step 5: Write the integration tests** in `tests/chrome_integration.rs`, all `#[ignore]`, each using a temp profile and the `file://` URL of `tests/fixtures/page.html`:
+- [x] **Step 2: Run** `cargo test --test cdp_test`. Expected: FAIL.
+- [x] **Step 3: Implement `cdp.rs` and `launch.rs`.**
+- [x] **Step 4: Run** `cargo test --test cdp_test`. Expected: PASS.
+- [x] **Step 5: Write the integration tests** in `tests/chrome_integration.rs`, all `#[ignore]`, each using a temp profile and the `file://` URL of `tests/fixtures/page.html`:
   - `launches_and_attaches_page`: within 5 s, `page_sessions()` is non-empty.
   - `second_call_reuses_same_browser`: same `browser_pid`.
   - `stale_port_file_relaunches`: write `garbage` to DevToolsActivePort before launching; the launch still succeeds.
@@ -684,8 +697,8 @@ Spike lessons:
   - `<button id="cta" class="btn primary" data-astro-source-file="/proj/src/components/Hero.astro" data-astro-source-loc="42:5"><span class="label">Start a project →</span></button>`
   - A `<ul class="cards">` with three `<li class="card">` that have no ids
   - A `<p>` with no attributes inside `<main>`
-- [ ] **Step 6: Run** `cargo test --test chrome_integration -- --ignored`. Expected: PASS. A Chrome window opens and closes.
-- [ ] **Step 7: Commit** with message `feat(chrome): add event-safe DevTools client and review Chrome launcher`
+- [x] **Step 6: Run** `cargo test --test chrome_integration -- --ignored`. Expected: PASS. A Chrome window opens and closes.
+- [x] **Step 7: Commit** with message `feat(chrome): add event-safe DevTools client and review Chrome launcher`
 
 ---
 
@@ -721,7 +734,7 @@ Spike lessons:
 - **styles:** computed values for `display`, `position`, `top`, `left`, `width`, `height`, `margin`, `padding`, `color`, `background-color`, `background-image`, `font-family`, `font-size`, `font-weight`, `line-height`, `letter-spacing`, `text-align`, `border`, `border-radius`, `box-shadow`, `transform`, `opacity`, `transition`, `animation-name`, `z-index`, `overflow`, `cursor`. Drop any value in {`none`, `normal`, `auto`, `0px`, `0px 0px`, `rgba(0, 0, 0, 0)`, `static`, `visible`, `1`, `0s`, `all 0s ease 0s`}.
 - **source:** from the nearest ancestor-or-self with `data-astro-source-file`: `{file, line, column}` taken from `data-astro-source-loc` (`"42:5"`), and `component` = the file's basename without its extension.
 
-- [ ] **Step 1: Write the failing unit tests** (`tests/context_test.rs`):
+- [x] **Step 1: Write the failing unit tests** (`tests/context_test.rs`):
 
 ```rust
 fn spike() -> WindowMetrics { WindowMetrics { screen_x: 80.0, screen_y: 60.0, outer_w: 1280.0, outer_h: 860.0, inner_w: 1280.0, inner_h: 773.0, dpr: 2.0, scroll_x: 0.0, scroll_y: 0.0, visible: true, color_scheme: "light".into(), reduced_motion: false, url: "http://x/".into() } }
@@ -750,16 +763,16 @@ fn spike() -> WindowMetrics { WindowMetrics { screen_x: 80.0, screen_y: 60.0, ou
 #[test] fn relativize_source_inside_and_outside_root() { /* /proj/src/a.astro under /proj → src/a.astro; /other/b.astro stays absolute */ }
 ```
 
-- [ ] **Step 2: Run** `cargo test --test context_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `context.rs` and `target_info.js`** (embed it with `include_str!`). `metrics` evaluates one expression returning JSON: `screenX`, `screenY`, `outerWidth`, `outerHeight`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`, `document.visibilityState==='visible'`, `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`, `matchMedia('(prefers-reduced-motion: reduce)').matches`, `location.href`.
-- [ ] **Step 4: Run** `cargo test --test context_test`. Expected: PASS.
-- [ ] **Step 5: Add integration tests** to `tests/chrome_integration.rs` (`#[ignore]`):
+- [x] **Step 2: Run** `cargo test --test context_test`. Expected: FAIL.
+- [x] **Step 3: Implement `context.rs` and `target_info.js`** (embed it with `include_str!`). `metrics` evaluates one expression returning JSON: `screenX`, `screenY`, `outerWidth`, `outerHeight`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`, `document.visibilityState==='visible'`, `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`, `matchMedia('(prefers-reduced-motion: reduce)').matches`, `location.href`.
+- [x] **Step 4: Run** `cargo test --test context_test`. Expected: PASS.
+- [x] **Step 5: Add integration tests** to `tests/chrome_integration.rs` (`#[ignore]`):
   - `target_info_for_cta`: `selector == "#cta"`; `source == {file: "/proj/src/components/Hero.astro", line: 42, column: 5, component: "Hero"}`; no style value is in the drop set.
   - `target_info_for_span_uses_ancestor_source`
   - `selector_for_second_card_is_unique`: the selector contains `:nth-of-type(2)`, and evaluating `document.querySelectorAll(sel).length` gives 1.
   - `node_at_center_of_cta_is_inside_cta`: walking `parent_element` from the result reaches the `#cta` node.
-- [ ] **Step 6: Run** `cargo test --test chrome_integration -- --ignored`. Expected: PASS.
-- [ ] **Step 7: Commit** with message `feat(chrome): add page context queries and screen-to-page mapping`
+- [x] **Step 6: Run** `cargo test --test chrome_integration -- --ignored`. Expected: PASS.
+- [x] **Step 7: Commit** with message `feat(chrome): add page context queries and screen-to-page mapping`
 
 ---
 
@@ -783,7 +796,7 @@ fn spike() -> WindowMetrics { WindowMetrics { screen_x: 80.0, screen_y: 60.0, ou
 
 Global points use a top-left origin. NSEvent's bottom-left `mouseLocation` is converted in Task 13.
 
-- [ ] **Step 1: Write the failing unit test** `pixel_rect_scales_and_rounds_outward`:
+- [x] **Step 1: Write the failing unit test** `pixel_rect_scales_and_rounds_outward`:
 
 ```rust
 let f = DisplayFrame::test_frame(Rect { x: 0.0, y: 0.0, width: 2056.0, height: 1329.0 }, 2.0); // cfg(test)-only constructor
@@ -793,11 +806,11 @@ assert_eq!(f.pixel_rect(Rect { x: 2000.0, y: 1300.0, width: 200.0, height: 200.0
 
 Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can't see `cfg(test)` items.
 
-- [ ] **Step 2: Run** `cargo test --test capture_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `src/capture.rs`.** Getting the `NSImage` from the screencapturekit `CGImage`: use the crate's raw `CGImageRef` accessor if it has one. Otherwise build an `NSBitmapImageRep` from `to_rgba()`. Note which path you used in a comment, since it affects freeze latency.
-- [ ] **Step 4: Run** `cargo test --test capture_test`. Expected: PASS.
+- [x] **Step 2: Run** `cargo test --test capture_test`. Expected: FAIL.
+- [x] **Step 3: Implement `src/capture.rs`.** Getting the `NSImage` from the screencapturekit `CGImage`: use the crate's raw `CGImageRef` accessor if it has one. Otherwise build an `NSBitmapImageRep` from `to_rgba()`. Note which path you used in a comment, since it affects freeze latency.
+- [x] **Step 4: Run** `cargo test --test capture_test`. Expected: PASS.
 - [ ] **Step 5: Integration test** `capture_display_under_point` (`#[ignore]`): capture at `(10,10)`; the image dimensions equal `bounds_pt × scale`; print the elapsed ms for 5 captures after `prefetch`. Run `cargo test --test capture_integration -- --ignored --nocapture`. Expected: PASS, with timings printed (the spike saw 52–74 ms).
-- [ ] **Step 6: Commit** with message `feat(capture): add display capture and window-at-point lookup`
+- [x] **Step 6: Commit** with message `feat(capture): add display capture and window-at-point lookup`
 
 ---
 
@@ -836,10 +849,10 @@ Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can
   - Calls `connect_or_launch(paths.socket, launch_app_bundle)`, then `StartReview{url, project_dir: Some(p or cwd), origin: Cli}`.
   - Prints `Review open: <url> → <notes_dir>`. On error, prints the message and exits 1.
 
-- [ ] **Step 1: Write the failing test** `status_title_formats`: `status_title(false, 0) == "◎"`, `status_title(true, 0) == "◎ 0"`, `status_title(true, 3) == "◎ 3"`.
-- [ ] **Step 2: Run** `cargo test --test status_title_test`. Expected: FAIL.
-- [ ] **Step 3: Implement the app shell modules.**
-- [ ] **Step 4: Run** `cargo test --test status_title_test`. Expected: PASS.
+- [x] **Step 1: Write the failing test** `status_title_formats`: `status_title(false, 0) == "◎"`, `status_title(true, 0) == "◎ 0"`, `status_title(true, 3) == "◎ 3"`.
+- [x] **Step 2: Run** `cargo test --test status_title_test`. Expected: FAIL.
+- [x] **Step 3: Implement the app shell modules.**
+- [x] **Step 4: Run** `cargo test --test status_title_test`. Expected: PASS.
 - [ ] **Step 5: Manual acceptance.** Run `scripts/bundle.sh`. Grant Screen Recording to `ainotate` when asked. Then:
   1. Run `open -a ~/Applications/ainotate.app`. Expected: the menu bar shows `◎` and no Dock icon.
   2. Run `~/Applications/ainotate.app/Contents/MacOS/ainotate review file://$PWD/tests/fixtures/page.html` from the repo root. Expected: the review Chrome opens the fixture; the menu header shows `Reviewing …`; the title shows `◎ 0`; `.ainotate/` exists and `.git/info/exclude` contains `.ainotate/`.
@@ -847,7 +860,7 @@ Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can
   4. Start a review from the menu while one is active, then decline. Expected: the old review stays.
   5. Quit the review Chrome. Expected: within ~2 s the menu shows `No review`.
   6. Run `ps -o rss= -p $(pgrep -x ainotate)` after 60 s idle with no review. Expected: under 40960 (KB).
-- [ ] **Step 6: Commit** with message `feat(app): add menu-bar app, socket server, hotkeys, and review command`
+- [x] **Step 6: Commit** with message `feat(app): add menu-bar app, socket server, hotkeys, and review command`
 
 ---
 
@@ -921,7 +934,7 @@ Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can
 - **↵:** close the overlay. **⌘↵:** back to framing on the same frozen frame. **Esc in the note box:** discard and close.
 - **On every close:** `prev_app.activateWithOptions(...)`, so the browser is frontmost again.
 
-- [ ] **Step 1: Write the failing geometry tests**
+- [x] **Step 1: Write the failing geometry tests**
 
 ```rust
 const D: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
@@ -948,10 +961,10 @@ const D: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test --test overlay_geometry_test`. Expected: FAIL.
-- [ ] **Step 3: Implement `geometry.rs`.**
-- [ ] **Step 4: Run** `cargo test --test overlay_geometry_test`. Expected: PASS.
-- [ ] **Step 5: Implement `freeze.rs`, `overlay/mod.rs`, `view.rs`, `note_box.rs`**, and wire up `App::on_hotkey`.
+- [x] **Step 2: Run** `cargo test --test overlay_geometry_test`. Expected: FAIL.
+- [x] **Step 3: Implement `geometry.rs`.**
+- [x] **Step 4: Run** `cargo test --test overlay_geometry_test`. Expected: PASS.
+- [x] **Step 5: Implement `freeze.rs`, `overlay/mod.rs`, `view.rs`, `note_box.rs`**, and wire up `App::on_hotkey`.
 - [ ] **Step 6: Manual acceptance** with `scripts/bundle.sh`, a review of `tests/fixtures/page.html` (add `button:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(0,0,0,.25)}` to the fixture first), and `AINOTATE_TRACE=1` set through `launchctl setenv AINOTATE_TRACE 1` before launching the app:
   1. Hover `#cta` and press Hyper+A. Expected: the overlay shows the lifted (hover) button; an outline follows the mouse.
   2. Click `#cta`. Expected: the crop snaps; the note box sits under it with the chips `src/components/Hero.astro:42` (or the absolute path, if the fixture is outside the root) and the URL.
@@ -961,7 +974,7 @@ const D: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
   6. Hyper+S over Finder. Expected: a note with `app: Finder — …` and no `target`.
   7. Undock Chrome DevTools, hover it, and press Hyper+A. Expected: a pixels-only note (no `target`).
   8. Press Hyper+A 10 times. Expected: `freeze_ms` p50 < 100 in Console.app or the trace output.
-- [ ] **Step 7: Commit** with message `feat(overlay): add freeze-and-frame overlay with element snapping and notes`
+- [x] **Step 7: Commit** with message `feat(overlay): add freeze-and-frame overlay with element snapping and notes`
 
 ---
 
@@ -971,13 +984,13 @@ const D: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
 - Create: `README.md`
 - Modify: none, unless a check fails
 
-- [ ] **Step 1: Write `README.md`**:
+- [x] **Step 1: Write `README.md`**:
   - Build: `scripts/bundle.sh`.
   - Grant Screen Recording to ainotate. Herdr or the terminal doesn't need it.
   - `~/Applications/ainotate.app/Contents/MacOS/ainotate install`.
   - Usage: `ainotate review <url>`, the hotkey table (Hyper+A, Hyper+S), framing keys, where notes live, and `ainotate uninstall`.
   - M1 limitations (from the header of this plan).
-- [ ] **Step 2: Check install idempotence on the real files**
+- [x] **Step 2: Check install idempotence on the real files**
 
 ```bash
 cp ~/.claude/CLAUDE.md /tmp/claude.before; cp ~/.codex/AGENTS.md /tmp/agents.before
@@ -989,16 +1002,16 @@ ainotate install
 
 Expected: every `diff` prints nothing, and both `get` commands succeed.
 
-- [ ] **Step 3: Agent loop with Claude Code**
+- [x] **Step 3: Agent loop with Claude Code**
   1. In a scratch git repo serving `tests/fixtures/page.html` (for example `python3 -m http.server 8000`), start `claude`.
   2. Say "open a review of http://localhost:8000/page.html". Expected: it calls `start_review`, and the review Chrome opens.
   3. Capture 2 notes with Hyper+A.
   4. Say "done". Expected: Claude calls `list_notes`, then `get_note` (it sees both images), then `resolve_note` for each; the `note.md` files show `status: resolved` and an `## Agent` section.
-- [ ] **Step 4: Repeat Step 3 with Codex** (`codex` in the same repo). Expected: the same result. If `get_note` images don't appear to reach the model, confirm the model opened the listed file paths instead, and record the result in `docs/specs/2026-12-06-ainotate-design.md` §14.4.
-- [ ] **Step 5: Budgets.**
+- [x] **Step 4: Repeat Step 3 with Codex** (`codex` in the same repo). Expected: the same result. If `get_note` images don't appear to reach the model, confirm the model opened the listed file paths instead, and record the result in `docs/specs/2026-12-06-ainotate-design.md` §14.4.
+- [x] **Step 5: Budgets.**
   - Idle RSS < 40960 KB (no review, 60 s).
   - `du -sk ~/Applications/ainotate.app` < 15360.
   - During a review, `lsof -nP -i -a -p $(pgrep -x ainotate)` shows only `127.0.0.1` endpoints.
   - `freeze_ms` p50 < 100 (from Task 13).
   - Record the measured numbers in the README "Measured" section.
-- [ ] **Step 6: Commit** with `git add README.md` and the message `docs(readme): add setup, usage, and measured budgets for M1`
+- [x] **Step 6: Commit** with `git add README.md` and the message `docs(readme): add setup, usage, and measured budgets for M1`
