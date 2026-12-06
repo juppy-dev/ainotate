@@ -1,6 +1,8 @@
 pub mod alerts;
 pub mod chrome_control;
+mod freeze;
 pub mod hotkeys;
+pub mod overlay;
 pub mod status_item;
 
 use crate::{
@@ -18,12 +20,17 @@ use chrome_control::ChromeControl;
 use dispatch2::DispatchQueue;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState, hotkey::Code};
 use hotkeys::{HotkeyAction, Hotkeys};
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
+    NSRunningApplication, NSWorkspace,
+};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 use tokio::{
     runtime::{Builder, Handle},
@@ -72,6 +79,9 @@ pub struct App {
     hotkeys: RefCell<Hotkeys>,
     capture: RefCell<Option<Arc<Capturer>>>,
     session: RefCell<Option<Arc<ActiveReviewInfo>>>,
+    overlay: RefCell<Option<Rc<overlay::Overlay>>>,
+    previous: RefCell<Option<Retained<NSRunningApplication>>>,
+    freezing: Cell<bool>,
 }
 
 impl App {
@@ -104,6 +114,7 @@ impl App {
             self.refresh_status();
             return;
         }
+        self.close_overlay();
         self.hotkeys.borrow_mut().unregister_all();
         self.capture.borrow_mut().take();
         *self.session.borrow_mut() = next.clone();
@@ -148,9 +159,63 @@ impl App {
             self.status.update(self.mtm, None, 0);
         }
     }
-    fn on_hotkey(&self, _action: HotkeyAction) {
-        // Task 13 connects the frozen frame after native capture becomes ready.
-        let _ = self.chrome.current();
+    fn close_overlay(&self) {
+        let overlay = self.overlay.borrow_mut().take();
+        let previous = self.previous.borrow_mut().take();
+        self.freezing.set(false);
+        if let Some(overlay) = overlay {
+            overlay.close();
+            if let Some(previous) = previous {
+                NSApplication::sharedApplication(self.mtm).yieldActivationToApplication(&previous);
+                previous.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
+        }
+    }
+
+    fn on_hotkey(&self, action: HotkeyAction) {
+        let t0 = Instant::now();
+        if self.overlay.borrow().is_some() || self.freezing.get() {
+            return;
+        }
+        let Some(session) = self.session.borrow().clone().filter(|s| self.current(s)) else {
+            return;
+        };
+        let Some(capture) = self.capture.borrow().clone() else {
+            return;
+        };
+        let Some(top) = overlay::screen_top(self.mtm) else {
+            return;
+        };
+        let point = NSEvent::mouseLocation();
+        let cursor = (point.x, top - point.y);
+        *self.previous.borrow_mut() = NSWorkspace::sharedWorkspace().frontmostApplication();
+        self.freezing.set(true);
+        let chrome = self.chrome.current();
+        self.runtime.spawn(async move {
+            let result = freeze::freeze(capture, chrome, cursor, t0).await;
+            on_main(move |app| {
+                if !app.current(&session) {
+                    return;
+                }
+                app.freezing.set(false);
+                match result {
+                    Ok(frozen) => {
+                        let overlay =
+                            overlay::Overlay::new(app, frozen, session, action, cursor, top);
+                        *app.overlay.borrow_mut() = Some(overlay.clone());
+                        overlay.show(app.mtm);
+                    }
+                    Err(error) => {
+                        alerts::message(app.mtm, "Couldn’t freeze screen", &error.to_string());
+                        if let Some(previous) = app.previous.borrow_mut().take() {
+                            NSApplication::sharedApplication(app.mtm)
+                                .yieldActivationToApplication(&previous);
+                            previous.activateWithOptions(NSApplicationActivationOptions::empty());
+                        }
+                    }
+                }
+            });
+        });
     }
 }
 
@@ -186,6 +251,9 @@ pub fn run_app() -> ! {
         hotkeys: RefCell::default(),
         capture: RefCell::default(),
         session: RefCell::default(),
+        overlay: RefCell::default(),
+        previous: RefCell::default(),
+        freezing: Cell::new(false),
     };
     APP.with(|slot| assert!(slot.set(app).is_ok()));
     GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {

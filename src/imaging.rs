@@ -92,9 +92,17 @@ pub fn encode_png(image: &RgbaImage) -> Vec<u8> {
 
 /// Prepares three PNGs from a nonempty viewport capture.
 pub fn prepare(viewport: &RgbaImage, crop_px: PixelRect) -> PreparedImages {
-    let cropped = fit_long_edge(&crop(viewport, crop_px), MAX_AGENT_EDGE);
-    let mut context = fit_long_edge(viewport, MAX_AGENT_EDGE);
     let rect = clamped_crop(crop_px, viewport.dimensions());
+    prepare_selection(viewport, &crop(viewport, rect), Some(rect))
+}
+
+pub(crate) fn prepare_selection(
+    viewport: &RgbaImage,
+    selection: &RgbaImage,
+    visible: Option<PixelRect>,
+) -> PreparedImages {
+    let cropped = fit_long_edge(selection, MAX_AGENT_EDGE);
+    let mut context = fit_long_edge(viewport, MAX_AGENT_EDGE);
 
     // Round outward so the outline still marks selections smaller than one context pixel.
     let scale_bounds = |start: u32, length: u32, source: u32, destination: u32| {
@@ -104,14 +112,16 @@ pub fn prepare(viewport: &RgbaImage, crop_px: PixelRect) -> PreparedImages {
         let right = scale(start + length).div_ceil(source) as u32;
         (left, right - left)
     };
-    let (x, w) = scale_bounds(rect.x, rect.w, viewport.width(), context.width());
-    let (y, h) = scale_bounds(rect.y, rect.h, viewport.height(), context.height());
-    outline(
-        &mut context,
-        PixelRect { x, y, w, h },
-        3,
-        [10, 132, 255, 255],
-    );
+    if let Some(rect) = visible {
+        let (x, w) = scale_bounds(rect.x, rect.w, viewport.width(), context.width());
+        let (y, h) = scale_bounds(rect.y, rect.h, viewport.height(), context.height());
+        outline(
+            &mut context,
+            PixelRect { x, y, w, h },
+            3,
+            [10, 132, 255, 255],
+        );
+    }
 
     PreparedImages {
         crop_png: encode_png(&cropped),

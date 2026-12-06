@@ -174,6 +174,20 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
             .map(|active| (active.info.clone(), active.store.clone()))
     }
 
+    pub(crate) fn create_if_current(
+        &self,
+        session: &Arc<ActiveReviewInfo>,
+        note: crate::store::NewNote,
+    ) -> Result<Option<u32>, StoreError> {
+        // Hold the session through the write so a concurrent review switch cannot reuse its store.
+        let active = self.active.read().unwrap();
+        active
+            .as_ref()
+            .filter(|a| Arc::ptr_eq(&a.info, session))
+            .map(|a| a.store.create(note))
+            .transpose()
+    }
+
     pub fn store_for(&self, project_dir: &Path) -> Result<Arc<NoteStore>, IpcError> {
         self.store_at(project_root(project_dir))
     }
