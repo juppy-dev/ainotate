@@ -57,9 +57,13 @@ if renamex_np(args[1], args[2], UInt32(flags)) != 0 {
 SWIFT
 }
 
-mkdir -p "$HOME/Applications"
-install_stage=$(mktemp -d "$HOME/Applications/.ainotate.XXXXXX")
+install_dir="$HOME/Applications"
+if [[ -L "$install_dir/ainotate.app" && "$(readlink "$install_dir/ainotate.app")" == "/Applications/ainotate.app" ]]; then
+    install_dir="/Applications"
+fi
+mkdir -p "$install_dir"
+install_stage=$(mktemp -d "$install_dir/.ainotate.XXXXXX")
 ditto "$app" "$install_stage/ainotate.app"
 codesign --verify --strict "$install_stage/ainotate.app"
 publish "$app" target/ainotate.app
-publish "$install_stage/ainotate.app" "$HOME/Applications/ainotate.app"
+publish "$install_stage/ainotate.app" "$install_dir/ainotate.app"

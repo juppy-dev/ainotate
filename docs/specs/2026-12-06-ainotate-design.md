@@ -438,6 +438,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 - MCP for agents.
 - Starting from the repo, with `.ainotate/` excluded from git, plus the inbox.
 - On 2026-12-07, the user approved an optional project folder for menu-started reviews, the inbox as the default, and “Show Notes in Finder.” They requested resizable selections for the three size presets.
+- On 2026-12-07, the user approved moving the signed app to `/Applications/ainotate.app` so Thaw could show its menu item. The previous path links to the moved bundle for CLI calls, agent integrations and updates.
 - The Hyper hotkeys.
 - The replay frame strip plus the animation log.
 - No category fields.

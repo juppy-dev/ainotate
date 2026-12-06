@@ -42,6 +42,8 @@ All 98 default tests passed. Offscreen AppKit checks used the preset keys, resiz
 
 [Setup, shortcuts, and measured results](../../README.md)
 
+**Menu bar fix approved on 2026-12-07.** On this Mac, Thaw marked the home-folder installation as stranded. After moving the signed bundle to `/Applications/ainotate.app`, an accessibility hit test identified ainotate’s `◎` button on the menu bar. The app answered a socket ping. A signed rebuild updated the shared copy through the old path. Claude Code and Codex both pointed at the working CLI, which listed all four MCP tools.
+
 ## Global Constraints
 
 - **Platform:** macOS 15.2+ APIs. Developed on macOS 27.0.1, Apple Silicon. No Accessibility permission. Only Screen Recording, granted to `ainotate.app`.
@@ -78,7 +80,7 @@ All 98 default tests passed. Offscreen AppKit checks used the preset keys, resiz
 ```
 Cargo.toml
 bundle/Info.plist                 app bundle plist
-scripts/bundle.sh                 build → assemble → sign → install to ~/Applications
+scripts/bundle.sh                 build, assemble, sign and update the installed bundle
 README.md
 src/main.rs                       dispatch Cli → app / review / mcp / install / uninstall
 src/lib.rs                        module tree
@@ -204,7 +206,7 @@ fn rect_contains_and_intersects() {
     1. `cargo build --release`
     2. assemble `target/ainotate.app/Contents/{MacOS/ainotate,Info.plist}`
     3. sign with `codesign --force --sign "$ID"`, where `ID` is `${AINOTATE_SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')}`
-    4. `rm -rf ~/Applications/ainotate.app && cp -R target/ainotate.app ~/Applications/`
+    4. Stage and atomically publish the signed bundle in `~/Applications`. When the previous app path is a symlink to `/Applications/ainotate.app`, publish in `/Applications`.
   - Exit non-zero with a message if no identity is found.
 
 - [x] **Step 7: Verify the bundle**

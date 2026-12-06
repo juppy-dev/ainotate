@@ -12,6 +12,8 @@ scripts/bundle.sh
 open -g -a ~/Applications/ainotate.app
 ```
 
+On macOS 27 with Thaw, keep the app in `/Applications/ainotate.app` and link `~/Applications/ainotate.app` to it. The commands above use that link, and future builds update the copy in `/Applications`. [Thaw’s guide to missing menu bar items](https://www.getthaw.app/docs/thaw/frequent-issues)
+
 Open **System Settings → Privacy & Security → Screen & System Audio Recording**. Enable **ainotate**. If it is missing, click **+**, press **⇧⌘G**, enter `~/Applications/ainotate.app`, and click **Open**. Quit and reopen ainotate if macOS requests it. Only ainotate needs Screen Recording.
 
 The installer links `~/.local/bin/ainotate`, registers the app as a login item, configures each installed agent’s MCP server, and adds a marked review workflow to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Put `~/.local/bin` on your shell’s `PATH` if needed. Start a fresh agent session to pick up the integration.
@@ -77,4 +79,4 @@ During end-to-end testing, Claude Code and Codex each applied two captured notes
 ainotate uninstall
 ```
 
-This removes the CLI link, MCP registrations, managed instruction blocks, and login item. Your notes and review Chrome profile stay on disk. The installed app is in `~/Applications/ainotate.app`.
+This removes the CLI link, MCP registrations, managed instruction blocks, and login item. Your notes and review Chrome profile stay on disk. The installed app is accessible at `~/Applications/ainotate.app`.
