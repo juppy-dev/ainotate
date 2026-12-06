@@ -503,11 +503,18 @@ async fn subdir_project_dir_maps_to_repo_root() {
     let sub = dir.path().join("apps/web");
     fs::create_dir_all(&sub).unwrap();
     let (manager, _, _) = setup(&dir.path().join("inbox"));
-    let review = manager
-        .start("localhost:4321", Some(sub.clone()), Origin::Agent)
-        .await
-        .unwrap();
-    assert_eq!(review.project_root, dir.path().canonicalize().unwrap());
+    for origin in [Origin::Agent, Origin::Menu] {
+        let review = manager
+            .start("localhost:4321", Some(sub.clone()), origin)
+            .await
+            .unwrap();
+        assert_eq!(review.project_root, dir.path().canonicalize().unwrap());
+        assert_eq!(
+            review.notes_dir,
+            review.project_root.join(".ainotate/notes")
+        );
+        manager.end().await;
+    }
     assert!(!sub.join(".ainotate").exists());
 }
 

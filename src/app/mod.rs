@@ -26,6 +26,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
     NSRunningApplication, NSWorkspace,
 };
+use objc2_foundation::NSURL;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     path::{Path, PathBuf},
@@ -144,6 +145,7 @@ pub struct App {
     manager: Arc<Manager>,
     chrome: ChromeControl,
     status: status_item::StatusItem,
+    inbox: PathBuf,
     hotkeys: RefCell<Hotkeys>,
     capture: RefCell<Option<Arc<Capturer>>>,
     session: RefCell<Option<Arc<ActiveReviewInfo>>>,
@@ -154,10 +156,12 @@ pub struct App {
 }
 
 impl App {
-    fn start_menu(&self, url: String) {
+    fn start_menu(&self, request: alerts::ReviewRequest) {
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
-            if let Err(error) = manager.start(&url, None, Origin::Menu).await
+            if let Err(error) = manager
+                .start(&request.url, request.project, Origin::Menu)
+                .await
                 && error.code != ErrorCode::Declined
             {
                 on_main(move |app| {
@@ -170,6 +174,45 @@ impl App {
         let manager = self.manager.clone();
         self.runtime.spawn(async move { manager.end().await });
     }
+    fn show_notes(&self) {
+        let known = self
+            .manager
+            .active_store()
+            .map(|s| s.notes_dir())
+            .or_else(|| self.status.last_notes());
+        let inbox = self.inbox.clone();
+        let manager = self.manager.clone();
+        self.runtime.spawn_blocking(move || {
+            let folder = match known {
+                Some(path) => Ok(path),
+                None => manager
+                    .store_for(&inbox)
+                    .map(|s| s.notes_dir())
+                    .map_err(|e| e.message),
+            };
+            on_main(move |app| {
+                let detail = match folder {
+                    Ok(path) => {
+                        let dir = NSURL::from_directory_path(&path).and_then(|url| url.path());
+                        if path.is_dir()
+                            && dir.is_some_and(|dir| {
+                                NSWorkspace::sharedWorkspace()
+                                    .selectFile_inFileViewerRootedAtPath(None, &dir)
+                            })
+                        {
+                            return;
+                        }
+                        format!(
+                            "Check that the notes folder still exists at {}.",
+                            path.display()
+                        )
+                    }
+                    Err(error) => error,
+                };
+                alerts::message(app.mtm, "Couldn’t open notes in Finder", &detail);
+            });
+        });
+    }
     fn current(&self, session: &Arc<ActiveReviewInfo>) -> bool {
         self.manager
             .active_session()
@@ -180,7 +223,8 @@ impl App {
         self.capture.borrow_mut().take();
     }
     fn review_changed(&self) {
-        let next = self.manager.active_session().map(|(session, _)| session);
+        let active = self.manager.active_session();
+        let next = active.as_ref().map(|(session, _)| session.clone());
         if let (Some(old), Some(new)) = (self.session.borrow().as_ref(), next.as_ref())
             && Arc::ptr_eq(old, new)
         {
@@ -188,7 +232,9 @@ impl App {
             return;
         }
         self.close_overlay();
-        if next.is_none() {
+        if let Some((_, store)) = active {
+            self.status.remember_notes(&store.notes_dir());
+        } else {
             self.clear_capture();
         }
         *self.session.borrow_mut() = next.clone();
@@ -287,7 +333,11 @@ pub fn run_app() -> ! {
         .expect("create app runtime");
     let paths = Paths::from_env();
     let chrome = ChromeControl::new(paths.chrome_profile);
-    let manager = Arc::new(ReviewManager::new(chrome.clone(), AppUi, paths.inbox));
+    let manager = Arc::new(ReviewManager::new(
+        chrome.clone(),
+        AppUi,
+        paths.inbox.clone(),
+    ));
     let weak = Arc::downgrade(&manager);
     let handle = runtime.handle().clone();
     let is_closed = chrome.closed_check();
@@ -304,7 +354,8 @@ pub fn run_app() -> ! {
         runtime: runtime.handle().clone(),
         manager: manager.clone(),
         chrome,
-        status: status_item::StatusItem::new(mtm),
+        status: status_item::StatusItem::new(mtm, &paths.inbox),
+        inbox: paths.inbox,
         hotkeys: RefCell::default(),
         capture: RefCell::default(),
         session: RefCell::default(),
@@ -355,6 +406,7 @@ pub fn review_cli(url: String, project: Option<PathBuf>) -> anyhow::Result<()> {
             "Review open"
         };
         println!("{action}: {} → {}", review.url, review.notes_dir.display());
+        println!("Press ⌃⌥⇧⌘A to select an area or ⌃⌥⇧⌘S for the full display.");
         Ok(())
     })
 }
