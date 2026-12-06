@@ -188,10 +188,19 @@ impl Canvas {
             };
             (r, label)
         });
-        if *self.ivars().selection.borrow() != next {
-            *self.ivars().selection.borrow_mut() = next;
-            self.setNeedsDisplay(true);
+        let state = self.ivars();
+        let mut selection = state.selection.borrow_mut();
+        if *selection == next {
+            return;
         }
+        // Only the old and new holes and their labels change over the frozen display.
+        for (area, _) in selection.iter().chain(next.iter()) {
+            let x = area.x - state.bounds.x;
+            let y = area.y - state.bounds.y;
+            self.setNeedsDisplayInRect(rect(x - 2., y - 2., area.width + 4., area.height + 4.));
+            self.setNeedsDisplayInRect(rect(0., (y - 18.).max(0.) - 1., state.bounds.width, 19.));
+        }
+        *selection = next;
     }
     fn pointer(&self, event: &NSEvent, f: fn(&Rc<Overlay>, (f64, f64))) {
         let p = self.convertPoint_fromView(event.locationInWindow(), None);
