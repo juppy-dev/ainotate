@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod geom;
 pub mod imaging;
+pub mod install;
 pub mod ipc;
 pub mod mcp;
 pub mod paths;

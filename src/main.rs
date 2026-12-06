@@ -1,5 +1,6 @@
 use ainotate::cli::{Cli, Command};
-use anyhow::{Result, bail};
+use ainotate::install::{InstallPaths, ProcessRunner, SmAppServiceLoginItem, install, uninstall};
+use anyhow::Result;
 use clap::Parser;
 
 fn main() -> Result<()> {
@@ -12,8 +13,17 @@ fn main() -> Result<()> {
         }
         Command::Review { url, project } => ainotate::app::review_cli(url, project)?,
         Command::Mcp => ainotate::mcp::run_stdio()?,
-        Command::Install => bail!("The install command is not implemented yet."),
-        Command::Uninstall => bail!("The uninstall command is not implemented yet."),
+        command @ (Command::Install | Command::Uninstall) => {
+            let paths = InstallPaths::default_for_user()?;
+            let run = if command == Command::Install {
+                install
+            } else {
+                uninstall
+            };
+            for line in run(&paths, &ProcessRunner, &SmAppServiceLoginItem)? {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
 }
