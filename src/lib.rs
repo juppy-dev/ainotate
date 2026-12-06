@@ -8,3 +8,4 @@ pub mod review;
 pub mod store;
 pub mod chrome;
 pub mod capture;
+pub mod app;
