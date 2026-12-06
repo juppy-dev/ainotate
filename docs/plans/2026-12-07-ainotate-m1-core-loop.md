@@ -23,7 +23,7 @@
 - No notes window. Revise by editing `note.md` until Plan 2.
 - Freezing uses a one-shot capture.
 - Source links for Astro only.
-- Menu-started reviews always go to the inbox.
+- Menu-started reviews default to the inbox. The reviewer can choose a project folder.
 
 ## Delivery record · 2026-12-07
 
@@ -35,6 +35,10 @@ The signed app, CLI, and four MCP tools are installed. All 95 default tests and 
 | Native shell, Task 12 | Observed live socket startup, project rooting, tab reuse, the menu count, and review shutdown. Switching and declining pass the review-manager tests. The menu-driven Cancel was not independently confirmed on the shared desktop. |
 | Overlay, Task 13 | Exercised hover, element snapping, a second note from one freeze, parent/child keys, presets, viewport, jitter, drag, Escape, and focus restoration. Saved PNGs and Markdown confirmed the crop, context outline, Astro line, and hover transform. Finder and detached DevTools produced pixels-only notes. An offscreen AppKit check verified the rendered source and URL chips, the 8 pt gap, and native field growth from 20 to 66 pt across four lines. |
 | Budgets, Task 14 | The signed-size, idle-memory, loopback-network, and median-freeze checks passed. One live snap exceeded 16 ms. The final incremental repaint passed pixel-equivalence checks at 1× and 2× and improved offscreen rendering. End-to-end snap latency after the repaint change has not been remeasured. |
+
+**UX refinement approved on 2026-12-07.** The reviewer asked to resize selections made with 1, 2 and 3. Edges and corners now adjust a draft on the frozen display. “Start review…” offers an optional project folder and defaults to Inbox each time. “Show Notes in Finder” opens the current or most recent review’s notes. See the [M1 review flow](../diagrams/2026-12-07-m1-review-flow.md).
+
+All 98 default tests passed. Offscreen AppKit checks used the preset keys, resized each selection, continued typing, and saved notes. The PNG dimensions and context outlines matched the final crop. The same checks exercised folder selection, cancellation and the Finder destination across review changes. The native picker response and Finder launch were simulated to keep the desktop free. The signed app was reinstalled and answered a socket ping after relaunch.
 
 [Setup, shortcuts, and measured results](../../README.md)
 
@@ -841,7 +845,8 @@ Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can
   - `Capturer::prefetch()` when a review starts. If that fails, show an alert explaining how to enable Screen Recording for ainotate and end the review.
 - **Menu:**
   - A disabled header: `No review` or `Reviewing <url> — <root name>`.
-  - `Start review…`: an NSAlert with a URL field. Starts in the inbox with `Origin::Menu`.
+  - `Start review…`: a native alert with a website address and an optional project folder. Defaults to the inbox and starts with `Origin::Menu`.
+  - `Show Notes in Finder` opens the current or last review’s notes folder, falling back to the inbox before the first review.
   - `End review` (enabled only when a review is active).
   - A separator, then `Quit ainotate`.
 - **Hotkeys:** registration failures (for example, a key taken by Raycast) show one alert listing the failed combinations.
@@ -907,7 +912,7 @@ Expose `test_frame` through `#[doc(hidden)] pub fn`, since integration tests can
   - **Click:** snap the crop to the outlined element.
   - **↑ / ↓:** parent / child, using a stack of nodes.
   - **Drag:** `drag_rect`. If it returns `None`, treat it as a click.
-  - **1 / 2 / 3:** `preset_rect` around the cursor.
+  - **1 / 2 / 3:** `preset_rect` around the cursor. In the note editor, drag an edge or corner to resize. Drag elsewhere or click another element to reframe while keeping the draft.
   - **Space:** the viewport rect (page), the window frame (fallback), or the display.
   - **Esc:** cancel.
 - Hyper+S skips framing and uses crop = the display.

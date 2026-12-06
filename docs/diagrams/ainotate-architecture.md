@@ -40,6 +40,7 @@ flowchart LR
   OVL <--> RCC
   STORE --> FS
   WIN <--> STORE
+  WIN -- "Show Notes in Finder" --> FS
 ```
 
 ## Review loop
@@ -66,7 +67,7 @@ sequenceDiagram
       P->>C: element + styles + source at cursor
     end
     P->>U: overlay A (frozen frame)
-    U->>P: frame crop, type note, ↵
+    U->>P: frame crop, resize edges or corners, type note, ↵
     P->>P: write .ainotate/notes/NNNN/
   end
   U->>P: revise in notes window B

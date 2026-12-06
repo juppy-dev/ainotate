@@ -24,7 +24,9 @@ From the project directory, pass the URL of a running site.
 ainotate review localhost:4321
 ```
 
-Use `--project /path/to/project` when starting elsewhere. A dedicated Chrome profile keeps review logins between sessions. Repeating the command for the same project opens another tab. The **◎** menu shows the number of open notes and lets you end the review. **Start review…** in the menu saves notes to the inbox.
+Use `--project /path/to/project` when starting elsewhere. A dedicated Chrome profile keeps review logins between sessions. Repeating the command for the same project opens another tab.
+
+To start from the menu bar, open **◎ → Start review…** and enter the website address. Leave **Save notes in** set to **Inbox**, or pick **Choose Project Folder…**. During a review, **◎** shows the open-note count and capture shortcuts.
 
 **Hyper** means **Control + Option + Shift + Command**. Both shortcuts are active during a review.
 
@@ -34,14 +36,17 @@ Use `--project /path/to/project` when starting elsewhere. A dedicated Chrome pro
 | Move, then click | Snap to a page element. Hover the element before pressing Hyper+A to capture its hover state. |
 | Drag | Frame any rectangle, including content from another app. |
 | ↑ / ↓ | Expand to the parent or return to the previous child. |
-| 1 / 2 / 3 | Frame a 320 × 200, 640 × 400, or 1024 × 640 point area. |
+| 1 / 2 / 3 | Start with a 320 × 200, 640 × 400, or 1024 × 640 point selection. |
+| Drag an edge or corner | Resize the selection while keeping your draft. Drag elsewhere to draw a new selection. |
 | Space | Frame the page viewport or the underlying window. |
 | Hyper+S | Freeze the whole display and open its note field. |
 | Return | Save and return to the previous app. |
 | Command+Return | Save and frame another note from the same frozen image. |
 | Escape | Discard the current draft and return to the previous app. |
 
-Each note lives at `<project>/.ainotate/notes/NNNN/`. A Git checkout uses its root, including when you start in a subdirectory. Menu captures go to `~/.ainotate/inbox/.ainotate/notes/`.
+Open **◎ → Show Notes in Finder** to see the current review’s notes. After a review ends, the same command opens its notes, even after restarting ainotate. Before the first review it opens the inbox.
+
+Each note lives at `<project>/.ainotate/notes/NNNN/`. Choosing a folder within a Git checkout uses the checkout root. The default inbox is `~/.ainotate/inbox/.ainotate/notes/`.
 
 | File | Contents |
 | --- | --- |
@@ -58,7 +63,7 @@ M1 uses one-shot capture. Review Chrome supplies element context and Astro sourc
 
 ## Measured
 
-On Apple Silicon running macOS 27.0.1, the installed app used **33,872 KiB RSS** after 62 seconds idle. The signed bundle occupied **5,908 KiB**. During a review, the app’s only observed TCP connection was to Chrome on `127.0.0.1`.
+At M1 acceptance on Apple Silicon running macOS 27.0.1, the app used **33,872 KiB RSS** after 62 seconds idle. During a review, its only observed TCP connection was to Chrome on `127.0.0.1`. The signed bundle with resizable selections occupies **5,928 KiB**.
 
 Ten warm Hyper+A captures had a **61 ms median** from shortcut to visible overlay. The first capture took 162 ms. Across 22 live pointer moves, median snap latency was **1.393 ms**. One move took 45.833 ms, above the 16 ms target.
 

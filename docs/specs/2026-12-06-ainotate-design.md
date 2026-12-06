@@ -125,7 +125,7 @@ A review can start in three ways:
 
 1. **From an agent:** it calls MCP `start_review(url, project_dir)`, usually after offering one line to the user (§10.3).
 2. **From the command line:** `ainotate review localhost:4321` at the repo root. The project is the current git root.
-3. **From the menu bar:** "Start review…" asks for a URL. If the user doesn't choose a repo, notes go to `~/.ainotate/inbox/`.
+3. **From the menu bar:** “Start review…” asks for the website address. “Save notes in” defaults to Inbox each time. “Choose Project Folder…” uses the selected folder or its enclosing Git root.
 
 Starting a review:
 
@@ -182,11 +182,11 @@ Framing keys:
 | move | live outline of the element under the cursor, with a label `selector · W×H` |
 | click | snap the crop to that element |
 | ↑ / ↓ | snap out to the parent element, or back in to the child (`DOM.getNodeForLocation` returns the innermost node, e.g. a `SPAN` inside an `H1`) |
-| 1 / 2 / 3 | preset sizes centred on the cursor: S/M/L, for example 320×200, 640×400 and 1024×640 pt *(builder's call)* |
+| 1 / 2 / 3 | Start a selection centred on the cursor at 320×200, 640×400 or 1024×640 pt. Drag its edges or corners to resize it. |
 | Space | the whole viewport (review Chrome) or the whole window (fallback) |
 | Esc | cancel |
 
-After framing, the note box sits right under the crop. It shows the text field and small chips with the context the agent will get (`file:line`, URL).
+After framing, the note box sits below the crop when space allows. For a display-sized selection it sits inside the outline so the handles stay accessible. Drag any edge or corner to resize. Click another element or drag a new area to replace the selection on the same frozen frame. These gestures keep the draft and return keyboard focus to the note. The note box shows the filename and line, plus the page URL when available. Its tooltip includes the full source path.
 
 - ↵ saves.
 - ⌘↵ saves and returns to the same frozen frame to frame another crop.
@@ -321,6 +321,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
   - **Also:** delete, and re-crop.
   - **Opens:** from the menu bar, or with ⌘L while the app is active.
 - **Menu-bar dropdown:** review status (URL and project), "Open notes ⌘L", "Pause animations", "End review", "Start review…", "Quit". The icon shows the number of open notes and a paused indicator.
+- **M1 Finder access.** “Show Notes in Finder” opens the active project’s notes folder. When idle, it opens the last review’s notes, or the inbox before the first review. The menu shows both capture shortcuts during a review.
 
 ## 10. Agent integration (MCP)
 
@@ -436,6 +437,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 - Approach A with the pixels-only fallback.
 - MCP for agents.
 - Starting from the repo, with `.ainotate/` excluded from git, plus the inbox.
+- On 2026-12-07, the user approved an optional project folder for menu-started reviews, the inbox as the default, and “Show Notes in Finder.” They requested resizable selections for the three size presets.
 - The Hyper hotkeys.
 - The replay frame strip plus the animation log.
 - No category fields.
