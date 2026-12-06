@@ -1,0 +1,549 @@
+use ainotate::{
+    geom::Rect,
+    imaging::{PreparedImages, encode_png},
+    ipc::{ErrorCode, Handler, Origin, Reply, Request},
+    review::{ActiveReviewInfo, BrowserControl, ReviewManager, Ui},
+    store::{
+        NewNote, NoteMeta,
+        note::{Kind, Status},
+    },
+};
+use image::RgbaImage;
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{sync::Notify, time::timeout};
+
+#[derive(Default, Clone)]
+struct Browser {
+    calls: Arc<Mutex<Vec<String>>>,
+    fail: Arc<AtomicBool>,
+    launch_gate: Option<Arc<Gate>>,
+}
+
+impl BrowserControl for Browser {
+    async fn launch(&self, url: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("launch {url}"));
+        if let Some(gate) = &self.launch_gate {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            Err("Chrome unavailable".into())
+        } else {
+            Ok(())
+        }
+    }
+    async fn open_tab(&self, url: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("open {url}"));
+        Ok(())
+    }
+    fn disconnect(&self) {
+        self.calls.lock().unwrap().push("disconnect".into());
+    }
+}
+
+#[derive(Default)]
+struct Gate {
+    entered: Notify,
+    release: Notify,
+}
+
+#[derive(Default, Clone)]
+struct Interface {
+    confirmed: Arc<AtomicBool>,
+    prompts: Arc<Mutex<Vec<String>>>,
+    states: Arc<Mutex<Vec<Option<ActiveReviewInfo>>>>,
+    prompt_gate: Option<Arc<Gate>>,
+    note_updates: Arc<AtomicUsize>,
+}
+
+impl Ui for Interface {
+    async fn confirm_switch(&self, active: &Path, requested: &Path) -> bool {
+        self.prompts
+            .lock()
+            .unwrap()
+            .push(format!("{} {}", active.display(), requested.display()));
+        if let Some(gate) = &self.prompt_gate {
+            gate.entered.notify_one();
+            gate.release.notified().await;
+        }
+        self.confirmed.load(Ordering::SeqCst)
+    }
+    fn review_changed(&self, review: Option<ActiveReviewInfo>) {
+        self.states.lock().unwrap().push(review);
+    }
+    fn notes_changed(&self) {
+        self.note_updates.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn setup(inbox: &Path) -> (ReviewManager<Browser, Interface>, Browser, Interface) {
+    let browser = Browser::default();
+    let ui = Interface::default();
+    (
+        ReviewManager::new(browser.clone(), ui.clone(), inbox.to_owned()),
+        browser,
+        ui,
+    )
+}
+
+#[tokio::test]
+async fn start_sets_active_and_launches() {
+    let project = tempfile::tempdir().unwrap();
+    let (manager, browser, ui) = setup(project.path());
+    let info = manager
+        .start("localhost:4321", None, Origin::Menu)
+        .await
+        .unwrap();
+    assert!(!info.reused);
+    assert_eq!(info.project_root, project.path().canonicalize().unwrap());
+    assert_eq!(
+        *browser.calls.lock().unwrap(),
+        ["launch http://localhost:4321"]
+    );
+    assert!(
+        ui.states
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .inbox
+    );
+}
+
+#[tokio::test]
+async fn same_project_reuses_and_opens_tab() {
+    let project = tempfile::tempdir().unwrap();
+    let (manager, browser, ui) = setup(project.path());
+    manager
+        .start("http://site.test", None, Origin::Menu)
+        .await
+        .unwrap();
+    let second = manager
+        .start(
+            "http://site.test/news",
+            Some(project.path().into()),
+            Origin::Agent,
+        )
+        .await
+        .unwrap();
+    assert!(second.reused);
+    assert_eq!(
+        *browser.calls.lock().unwrap(),
+        ["launch http://site.test", "open http://site.test/news"]
+    );
+    assert!(ui.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_start_and_end_wait_for_launch() {
+    let project = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let browser = Browser {
+        launch_gate: Some(gate.clone()),
+        ..Browser::default()
+    };
+    let ui = Interface::default();
+    let manager = Arc::new(ReviewManager::new(
+        browser.clone(),
+        ui.clone(),
+        project.path().into(),
+    ));
+
+    let first = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.start("localhost:3000", None, Origin::Menu).await }
+    });
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+    assert!(manager.active().is_none());
+
+    let second = manager.start("localhost:3001", None, Origin::Agent);
+    let end = manager.end();
+    tokio::pin!(second, end);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    assert!(futures_util::poll!(&mut end).is_pending());
+    gate.release.notify_one();
+    assert!(!first.await.unwrap().unwrap().reused);
+    assert!(second.await.unwrap().reused);
+    end.await;
+
+    assert!(manager.active().is_none());
+    assert_eq!(
+        *browser.calls.lock().unwrap(),
+        [
+            "launch http://localhost:3000",
+            "open http://localhost:3001",
+            "disconnect"
+        ]
+    );
+    let states = ui.states.lock().unwrap();
+    assert_eq!(states.len(), 2);
+    assert!(states[0].is_some());
+    assert!(states[1].is_none());
+}
+
+#[tokio::test]
+async fn agent_start_with_other_active_fails_fast() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let missing = second.path().join("project");
+    let (manager, _, ui) = setup(first.path());
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    let err = manager
+        .start("localhost:3001", Some(missing.clone()), Origin::Agent)
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err.code, ErrorCode::AlreadyActive));
+    assert_eq!(
+        err.message,
+        format!(
+            "A review of {} is open. Ask the user to end it from the ainotate menu.",
+            first.path().canonicalize().unwrap().display()
+        )
+    );
+    assert!(ui.prompts.lock().unwrap().is_empty());
+    assert!(!missing.exists());
+}
+
+#[tokio::test]
+async fn cli_start_with_other_active_asks_then_switches() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let (manager, _, ui) = setup(first.path());
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    ui.confirmed.store(true, Ordering::SeqCst);
+    let next = manager
+        .start("localhost:3001", Some(second.path().into()), Origin::Cli)
+        .await
+        .unwrap();
+    assert_eq!(next.project_root, second.path().canonicalize().unwrap());
+    assert_eq!(ui.prompts.lock().unwrap().len(), 1);
+    assert!(!next.reused);
+}
+
+#[tokio::test]
+async fn cli_start_declined_keeps_old_review() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let missing = second.path().join("project");
+    let (manager, browser, ui) = setup(first.path());
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    let err = manager
+        .start("localhost:3001", Some(missing.clone()), Origin::Cli)
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err.code, ErrorCode::Declined));
+    assert!(!missing.exists());
+    assert_eq!(ui.prompts.lock().unwrap().len(), 1);
+    assert_eq!(browser.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        ui.states
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .project_root,
+        first.path().canonicalize().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn agent_starts_proceed_while_switch_confirmation_waits() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let ui = Interface {
+        prompt_gate: Some(gate.clone()),
+        ..Interface::default()
+    };
+    let manager = Arc::new(ReviewManager::new(
+        Browser::default(),
+        ui.clone(),
+        first.path().into(),
+    ));
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+
+    let requested = second.path().to_owned();
+    let cli = tokio::spawn({
+        let manager = manager.clone();
+        async move {
+            manager
+                .start("localhost:3001", Some(requested), Origin::Cli)
+                .await
+        }
+    });
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+
+    let refused = timeout(
+        Duration::from_secs(1),
+        manager.start("localhost:3002", Some(second.path().into()), Origin::Agent),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::AlreadyActive);
+    let reused = timeout(
+        Duration::from_secs(1),
+        manager.start("localhost:3003", None, Origin::Agent),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(reused.reused);
+    assert_eq!(ui.prompts.lock().unwrap().len(), 1);
+
+    gate.release.notify_one();
+    assert_eq!(cli.await.unwrap().unwrap_err().code, ErrorCode::Declined);
+}
+
+#[tokio::test]
+async fn reopened_review_requires_fresh_confirmation_and_ignores_stale_close() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let ui = Interface {
+        prompt_gate: Some(gate.clone()),
+        ..Interface::default()
+    };
+    let manager = Arc::new(ReviewManager::new(
+        Browser::default(),
+        ui.clone(),
+        first.path().into(),
+    ));
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    let (old_session, old_store) = manager.active_session().unwrap();
+
+    let requested = second.path().to_owned();
+    let cli = tokio::spawn({
+        let manager = manager.clone();
+        async move {
+            manager
+                .start("localhost:3001", Some(requested), Origin::Cli)
+                .await
+        }
+    });
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+
+    manager.end().await;
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    let (new_session, new_store) = manager.active_session().unwrap();
+    assert!(!Arc::ptr_eq(&old_session, &new_session));
+    assert!(Arc::ptr_eq(&old_store, &new_store));
+    manager
+        .end_if(|| {
+            manager
+                .active_session()
+                .is_some_and(|(active, _)| Arc::ptr_eq(&active, &old_session))
+        })
+        .await;
+    assert!(Arc::ptr_eq(
+        &manager.active_session().unwrap().0,
+        &new_session
+    ));
+
+    ui.confirmed.store(true, Ordering::SeqCst);
+    gate.release.notify_one();
+    timeout(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .unwrap();
+    ui.confirmed.store(false, Ordering::SeqCst);
+    gate.release.notify_one();
+    assert_eq!(cli.await.unwrap().unwrap_err().code, ErrorCode::Declined);
+    assert!(Arc::ptr_eq(
+        &manager.active_session().unwrap().0,
+        &new_session
+    ));
+}
+
+#[tokio::test]
+async fn browser_failure_leaves_no_active_review() {
+    let project = tempfile::tempdir().unwrap();
+    let (manager, browser, ui) = setup(project.path());
+    browser.fail.store(true, Ordering::SeqCst);
+    let err = manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err.code, ErrorCode::Chrome));
+    assert_eq!(err.message, "Chrome unavailable");
+    assert!(manager.active_store().is_none());
+    assert!(ui.states.lock().unwrap().iter().all(Option::is_none));
+    browser.fail.store(false, Ordering::SeqCst);
+    assert!(
+        !manager
+            .start("localhost:3000", None, Origin::Menu)
+            .await
+            .unwrap()
+            .reused
+    );
+}
+
+#[tokio::test]
+async fn subdir_project_dir_maps_to_repo_root() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let sub = dir.path().join("apps/web");
+    fs::create_dir_all(&sub).unwrap();
+    let (manager, _, _) = setup(&dir.path().join("inbox"));
+    let review = manager
+        .start("localhost:4321", Some(sub.clone()), Origin::Agent)
+        .await
+        .unwrap();
+    assert_eq!(review.project_root, dir.path().canonicalize().unwrap());
+    assert!(!sub.join(".ainotate").exists());
+}
+
+#[tokio::test]
+async fn notes_api_works_without_active_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let (manager, _, ui) = setup(&root);
+    let store = manager.store_for(&root).unwrap();
+    let id = create_note(&store);
+    let notes = manager
+        .handle(Request::ListNotes {
+            project_dir: root.clone(),
+            statuses: vec![Status::Open],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(notes, Reply::Notes(ref list) if list.len() == 1 && list[0].id == id));
+    let detail = manager
+        .handle(Request::GetNote {
+            project_dir: root.clone(),
+            id,
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(detail, Reply::Note(ref note) if note.id == id && note.markdown.contains("Move this label.") && note.files.crop.is_file())
+    );
+    let resolved = manager
+        .handle(Request::ResolveNote {
+            project_dir: root.clone(),
+            id,
+            summary: "Moved the label.".into(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(resolved, Reply::Resolved(ref result) if result.status == Status::Resolved && !result.after_shot)
+    );
+    assert_eq!(ui.note_updates.load(Ordering::SeqCst), 0);
+    let invalid_transition = manager
+        .handle(Request::ResolveNote {
+            project_dir: root.clone(),
+            id,
+            summary: "Already moved.".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(invalid_transition.code, ErrorCode::InvalidState);
+    let missing = manager
+        .handle(Request::GetNote {
+            project_dir: root,
+            id: id + 1,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn resolving_active_note_refreshes_count_without_restarting_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, _, ui) = setup(dir.path());
+    let store = manager.store_for(dir.path()).unwrap();
+    let id = create_note(&store);
+    manager
+        .start("localhost:3000", None, Origin::Menu)
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&store, &manager.active_store().unwrap()));
+    manager
+        .handle(Request::ResolveNote {
+            project_dir: dir.path().into(),
+            id,
+            summary: "Moved the label.".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(ui.note_updates.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.states.lock().unwrap().len(), 1);
+}
+
+fn create_note(store: &ainotate::store::NoteStore) -> u32 {
+    let png = encode_png(&RgbaImage::new(1, 1));
+    store
+        .create(NewNote {
+            text: "Move this label.".into(),
+            kind: Kind::Annotate,
+            meta: NoteMeta {
+                url: None,
+                app: None,
+                viewport: None,
+                color_scheme: None,
+                reduced_motion: None,
+                crop: Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 1.,
+                    height: 1.,
+                },
+                target: None,
+                source: None,
+            },
+            images: PreparedImages {
+                crop_png: png.clone(),
+                context_png: png.clone(),
+                viewport_png: png,
+            },
+        })
+        .unwrap()
+}

@@ -1,0 +1,273 @@
+use std::{
+    collections::HashMap,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, RwLock},
+};
+
+use crate::{
+    cli::normalize_url,
+    ipc::{
+        ErrorCode, Handler, IpcError, NoteDetail, Origin, Reply, Request, ResolveResult, ReviewInfo,
+    },
+    store::{NoteStore, StoreError, project::project_root},
+};
+
+pub trait BrowserControl: Send + Sync + 'static {
+    fn launch(&self, url: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn open_tab(&self, url: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn disconnect(&self) {}
+}
+
+pub trait Ui: Send + Sync + 'static {
+    fn confirm_switch(&self, active: &Path, requested: &Path) -> impl Future<Output = bool> + Send;
+    fn review_changed(&self, active: Option<ActiveReviewInfo>);
+    fn notes_changed(&self) {}
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveReviewInfo {
+    pub project_root: PathBuf,
+    pub url: String,
+    pub inbox: bool,
+}
+
+#[derive(Clone)]
+struct ActiveReview {
+    info: Arc<ActiveReviewInfo>,
+    store: Arc<NoteStore>,
+}
+
+pub struct ReviewManager<B, U> {
+    browser: B,
+    ui: U,
+    inbox: PathBuf,
+    transition: tokio::sync::Mutex<()>,
+    active: RwLock<Option<ActiveReview>>,
+    stores: Mutex<HashMap<PathBuf, Arc<NoteStore>>>,
+}
+
+impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
+    pub fn new(browser: B, ui: U, inbox: PathBuf) -> Self {
+        Self {
+            browser,
+            ui,
+            inbox,
+            transition: tokio::sync::Mutex::new(()),
+            active: RwLock::new(None),
+            stores: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub async fn start(
+        &self,
+        url: &str,
+        project_dir: Option<PathBuf>,
+        origin: Origin,
+    ) -> Result<ReviewInfo, IpcError> {
+        let inbox = project_dir.is_none();
+        let root = project_root(project_dir.as_deref().unwrap_or(&self.inbox));
+        let url = normalize_url(url);
+        let mut confirmed = None;
+
+        loop {
+            let transition = self.transition.lock().await;
+            let active = self.active.read().unwrap().clone();
+            if let Some(active) = active {
+                if active.info.project_root == root {
+                    self.browser.open_tab(&url).await.map_err(chrome_error)?;
+                    return Ok(review_info(&active.store, url, true));
+                }
+                if origin == Origin::Agent {
+                    return Err(IpcError {
+                        code: ErrorCode::AlreadyActive,
+                        message: format!(
+                            "A review of {} is open. Ask the user to end it from the ainotate menu.",
+                            active.info.project_root.display()
+                        ),
+                    });
+                }
+                if !confirmed
+                    .as_ref()
+                    .is_some_and(|info| Arc::ptr_eq(info, &active.info))
+                {
+                    // Let agent requests proceed while the dialog is open. Approval applies only to this session.
+                    drop(transition);
+                    if !self
+                        .ui
+                        .confirm_switch(&active.info.project_root, &root)
+                        .await
+                    {
+                        return Err(IpcError {
+                            code: ErrorCode::Declined,
+                            message: "Review switch canceled.".into(),
+                        });
+                    }
+                    confirmed = Some(active.info);
+                    continue;
+                }
+                self.end_active();
+            }
+
+            let store = self.store_at(root)?;
+            if let Err(error) = self.browser.launch(&url).await {
+                self.browser.disconnect();
+                return Err(chrome_error(error));
+            }
+
+            let response = review_info(&store, url, false);
+            let info = ActiveReviewInfo {
+                project_root: response.project_root.clone(),
+                url: response.url.clone(),
+                inbox,
+            };
+            *self.active.write().unwrap() = Some(ActiveReview {
+                info: Arc::new(info.clone()),
+                store,
+            });
+            self.ui.review_changed(Some(info));
+            return Ok(response);
+        }
+    }
+
+    pub async fn end(&self) {
+        self.end_if(|| true).await;
+    }
+
+    /// Recheck the browser connection after any pending review transition completes.
+    pub async fn end_if(&self, condition: impl FnOnce() -> bool + Send) {
+        let _transition = self.transition.lock().await;
+        if condition() {
+            self.end_active();
+        }
+    }
+
+    fn end_active(&self) {
+        let ended = self.active.write().unwrap().take();
+        if ended.is_some() {
+            self.browser.disconnect();
+            self.ui.review_changed(None);
+        }
+    }
+
+    pub fn active(&self) -> Option<ActiveReviewInfo> {
+        self.active
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|active| (*active.info).clone())
+    }
+
+    pub fn active_store(&self) -> Option<Arc<NoteStore>> {
+        self.active
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|active| active.store.clone())
+    }
+
+    /// The info pointer identifies one review session, even when the same store is reused later.
+    pub fn active_session(&self) -> Option<(Arc<ActiveReviewInfo>, Arc<NoteStore>)> {
+        let active = self.active.read().unwrap();
+        active
+            .as_ref()
+            .map(|active| (active.info.clone(), active.store.clone()))
+    }
+
+    pub fn store_for(&self, project_dir: &Path) -> Result<Arc<NoteStore>, IpcError> {
+        self.store_at(project_root(project_dir))
+    }
+
+    fn store_at(&self, root: PathBuf) -> Result<Arc<NoteStore>, IpcError> {
+        if let Some(store) = self.stores.lock().unwrap().get(&root) {
+            return Ok(store.clone());
+        }
+        let store = Arc::new(NoteStore::open(&root).map_err(store_error)?);
+        let mut stores = self.stores.lock().unwrap();
+        Ok(stores
+            .entry(store.root().to_owned())
+            .or_insert(store)
+            .clone())
+    }
+}
+
+impl<B: BrowserControl, U: Ui> Handler for ReviewManager<B, U> {
+    async fn handle(&self, request: Request) -> Result<Reply, IpcError> {
+        match request {
+            Request::Ping => Ok(Reply::Pong),
+            Request::StartReview {
+                url,
+                project_dir,
+                origin,
+            } => self
+                .start(&url, project_dir, origin)
+                .await
+                .map(Reply::Review),
+            Request::ListNotes {
+                project_dir,
+                statuses,
+            } => {
+                let notes = self
+                    .store_for(&project_dir)?
+                    .list(&statuses)
+                    .map_err(store_error)?;
+                Ok(Reply::Notes(notes))
+            }
+            Request::GetNote { project_dir, id } => {
+                let (note, files) = self.store_for(&project_dir)?.get(id).map_err(store_error)?;
+                Ok(Reply::Note(NoteDetail {
+                    id,
+                    markdown: note.render(),
+                    files,
+                }))
+            }
+            Request::ResolveNote {
+                project_dir,
+                id,
+                summary,
+            } => {
+                let store = self.store_for(&project_dir)?;
+                let status = store.resolve(id, &summary).map_err(store_error)?;
+                if self
+                    .active_store()
+                    .is_some_and(|active| Arc::ptr_eq(&active, &store))
+                {
+                    self.ui.notes_changed();
+                }
+                Ok(Reply::Resolved(ResolveResult {
+                    id,
+                    status,
+                    after_shot: false,
+                }))
+            }
+        }
+    }
+}
+
+fn review_info(store: &NoteStore, url: String, reused: bool) -> ReviewInfo {
+    ReviewInfo {
+        project_root: store.root().to_owned(),
+        notes_dir: store.notes_dir(),
+        url,
+        reused,
+    }
+}
+
+fn chrome_error(message: String) -> IpcError {
+    IpcError {
+        code: ErrorCode::Chrome,
+        message,
+    }
+}
+
+fn store_error(error: StoreError) -> IpcError {
+    let code = match error {
+        StoreError::NotFound(_) => ErrorCode::NotFound,
+        StoreError::InvalidTransition { .. } => ErrorCode::InvalidState,
+        StoreError::Io(_) | StoreError::Format(_) => ErrorCode::Internal,
+    };
+    IpcError {
+        code,
+        message: error.to_string(),
+    }
+}
