@@ -15,7 +15,7 @@ use thiserror::Error;
 use crate::{geom::Rect, imaging::PreparedImages};
 
 use self::{
-    note::{Frontmatter, Kind, Note, Source, Status, Target, Viewport},
+    note::{FollowUp, Frontmatter, Kind, Note, Source, Status, Target, Viewport},
     project::{ensure_git_exclude, project_root},
 };
 
@@ -37,7 +37,7 @@ pub struct NewNote {
     pub images: PreparedImages,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct NoteFiles {
     pub dir: PathBuf,
     pub note: PathBuf,
@@ -61,7 +61,7 @@ pub struct NoteSummary {
 pub enum StoreError {
     #[error("note {0} was not found")]
     NotFound(u32),
-    #[error("cannot resolve note {id} from {from:?}")]
+    #[error("Note {id} is {from:?}. This action is unavailable.")]
     InvalidTransition { id: u32, from: Status },
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -94,9 +94,9 @@ impl NoteStore {
         let storage = root.join(".ainotate");
         let store = Self { root, storage };
         ensure_private_dir(&store.storage)?;
-        let _lock = store.lock()?;
         ensure_private_dir(&store.notes_dir())?;
         ensure_private_dir(&store.archive_dir())?;
+        let _lock = store.lock()?;
         if !store.state_path().try_exists()? {
             store.write_state(store.next_available_id()?)?;
         }
@@ -165,7 +165,26 @@ impl NoteStore {
     }
 
     pub fn list(&self, statuses: &[Status]) -> Result<Vec<NoteSummary>, StoreError> {
-        let mut summaries = Vec::new();
+        Ok(self
+            .entries(statuses)?
+            .into_iter()
+            .map(|(note, _)| NoteSummary {
+                id: note.front.id,
+                status: note.front.status,
+                kind: note.front.kind,
+                first_line: note.text.lines().next().unwrap_or_default().into(),
+                url: note.front.url,
+                source: note.front.source,
+            })
+            .collect())
+    }
+
+    pub(crate) fn entries(
+        &self,
+        statuses: &[Status],
+    ) -> Result<Vec<(Note, NoteFiles)>, StoreError> {
+        let _lock = self.read_lock()?;
+        let mut notes = Vec::new();
         for (dir, include) in [
             (self.notes_dir(), !statuses.is_empty()),
             (self.archive_dir(), statuses.contains(&Status::Closed)),
@@ -178,26 +197,24 @@ impl NoteStore {
                 let Some(id) = directory_id(&entry, false)? else {
                     continue;
                 };
-                let Some((note, _)) = read_note(entry.path(), id)? else {
+                let Some((note, files)) = read_note(entry.path(), id)? else {
                     continue;
                 };
                 if statuses.contains(&note.front.status) {
-                    summaries.push(NoteSummary {
-                        id,
-                        status: note.front.status,
-                        kind: note.front.kind,
-                        first_line: note.text.lines().next().unwrap_or_default().into(),
-                        url: note.front.url,
-                        source: note.front.source,
-                    });
+                    notes.push((note, files));
                 }
             }
         }
-        summaries.sort_by_key(|note| note.id);
-        Ok(summaries)
+        notes.sort_by_key(|(note, _)| note.front.id);
+        Ok(notes)
     }
 
     pub fn get(&self, id: u32) -> Result<(Note, NoteFiles), StoreError> {
+        let _lock = self.read_lock()?;
+        self.read(id)
+    }
+
+    fn read(&self, id: u32) -> Result<(Note, NoteFiles), StoreError> {
         for parent in [self.notes_dir(), self.archive_dir()] {
             if let Some(note) = read_note(parent.join(format!("{id:04}")), id)? {
                 return Ok(note);
@@ -208,7 +225,7 @@ impl NoteStore {
 
     pub fn resolve(&self, id: u32, summary: &str) -> Result<Status, StoreError> {
         let _lock = self.lock()?;
-        let (mut note, files) = self.get(id)?;
+        let (mut note, files) = self.read(id)?;
         if !matches!(note.front.status, Status::Open | Status::Reopened) {
             return Err(StoreError::InvalidTransition {
                 id,
@@ -221,14 +238,105 @@ impl NoteStore {
         Ok(note.front.status)
     }
 
+    pub fn edit_text(&self, id: u32, original: &str, text: &str) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let (mut note, files) = self.read(id)?;
+        if !matches!(note.front.status, Status::Open | Status::Reopened) {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        if note.text != original {
+            return Err(StoreError::Format(
+                "The note changed while you were editing. Open it again to see the latest text."
+                    .into(),
+            ));
+        }
+        note.text = text.into();
+        Ok(replace_private(&files.note, note.render().as_bytes())?)
+    }
+
+    pub fn reopen(&self, id: u32, follow_up: &str) -> Result<(), StoreError> {
+        let follow_up = follow_up.trim();
+        if follow_up.is_empty() {
+            return Err(StoreError::Format(
+                "Add a follow-up before reopening the note.".into(),
+            ));
+        }
+        let _lock = self.lock()?;
+        let (mut note, files) = self.read(id)?;
+        if note.front.status != Status::Resolved {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        note.front.status = Status::Reopened;
+        note.follow_ups.push(FollowUp {
+            at: Zoned::now().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            text: follow_up.into(),
+        });
+        Ok(replace_private(&files.note, note.render().as_bytes())?)
+    }
+
+    pub fn close(&self, id: u32) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let (note, _) = self.read(id)?;
+        if note.front.status != Status::Resolved {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        if self.archive_dir().join(format!("{id:04}")).try_exists()? {
+            return Err(StoreError::Format(format!(
+                "An archive folder for note {id} already exists."
+            )));
+        }
+        // Carry the close across a quit between updating Markdown and moving its images.
+        replace_private(&self.storage.join(".closing"), &id.to_le_bytes())?;
+        self.finish_pending_close()
+    }
+
+    fn finish_pending_close(&self) -> Result<(), StoreError> {
+        let marker = self.storage.join(".closing");
+        let bytes = match fs::read(&marker) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        let id = u32::from_le_bytes(
+            bytes
+                .try_into()
+                .map_err(|_| StoreError::Format("Invalid pending note archive.".into()))?,
+        );
+        let (mut note, files) = self.read(id)?;
+        if note.front.status != Status::Closed {
+            note.front.status = Status::Closed;
+            replace_private(&files.note, note.render().as_bytes())?;
+        }
+        let destination = self.archive_dir().join(format!("{id:04}"));
+        if files.dir != destination {
+            fs::rename(files.dir, destination)?;
+        }
+        Ok(fs::remove_file(marker)?)
+    }
+
     fn archive_dir(&self) -> PathBuf {
         self.storage.join("archive")
     }
 
-    fn lock(&self) -> io::Result<File> {
+    fn lock(&self) -> Result<File, StoreError> {
         // The directory keeps the same inode when state.json is replaced.
         let dir = File::open(&self.storage)?;
         dir.lock()?;
+        self.finish_pending_close()?;
+        Ok(dir)
+    }
+
+    fn read_lock(&self) -> io::Result<File> {
+        let dir = File::open(&self.storage)?;
+        dir.lock_shared()?;
         Ok(dir)
     }
 

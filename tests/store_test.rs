@@ -226,6 +226,80 @@ fn get_unknown_id_is_not_found() {
 }
 
 #[test]
+fn reviewer_edits_reopens_and_archives_the_original_capture() {
+    let project = tempfile::tempdir().unwrap();
+    let store = NoteStore::open(project.path()).unwrap();
+    let id = store.create(fake_new_note("Move the label.")).unwrap();
+    let (_, files) = store.get(id).unwrap();
+    let crop = fs::read(&files.crop).unwrap();
+    store
+        .edit_text(id, "Move the label.", "Move it above the field.")
+        .unwrap();
+    assert!(
+        store
+            .edit_text(id, "Move the label.", "Outdated edit")
+            .is_err()
+    );
+    assert!(store.close(id).is_err());
+    store.resolve(id, "Moved it up.").unwrap();
+    assert!(
+        store
+            .edit_text(id, "Move it above the field.", "Late edit")
+            .is_err()
+    );
+    assert!(store.reopen(id, "   ").is_err());
+    store.reopen(id, "Still overlaps on focus.").unwrap();
+    let reopened = store.get(id).unwrap().0;
+    assert_eq!(reopened.text, "Move it above the field.");
+    assert_eq!(reopened.agent.as_deref(), Some("Moved it up."));
+    assert_eq!(reopened.follow_ups[0].text, "Still overlaps on focus.");
+    assert_eq!(
+        store.list(&[Status::Open, Status::Reopened]).unwrap()[0].id,
+        id
+    );
+    store
+        .resolve(id, "Added room for the focused label.")
+        .unwrap();
+    store.close(id).unwrap();
+    assert!(!files.dir.exists());
+    let reopened_store = NoteStore::open(project.path()).unwrap();
+    let (closed, archived) = reopened_store.get(id).unwrap();
+    assert_eq!(closed.front.status, Status::Closed);
+    assert_eq!(archived.dir, store.root().join(".ainotate/archive/0001"));
+    assert_eq!(fs::read(archived.crop).unwrap(), crop);
+    assert_eq!(reopened_store.list(&[Status::Closed]).unwrap().len(), 1);
+    assert!(reopened_store.list(&[Status::Resolved]).unwrap().is_empty());
+    assert!(reopened_store.reopen(id, "Stale window").is_err());
+}
+
+#[test]
+fn interrupted_archive_finishes_at_each_commit_point() {
+    for phase in 0..3 {
+        let project = tempfile::tempdir().unwrap();
+        let store = NoteStore::open(project.path()).unwrap();
+        let id = store
+            .create(fake_new_note("Checking the archive."))
+            .unwrap();
+        store.resolve(id, "Fixed.").unwrap();
+        let (mut note, files) = store.get(id).unwrap();
+        fs::write(store.root().join(".ainotate/.closing"), id.to_le_bytes()).unwrap();
+        if phase >= 1 {
+            note.front.status = Status::Closed;
+            fs::write(&files.note, note.render()).unwrap();
+        }
+        if phase == 2 {
+            fs::rename(&files.dir, store.root().join(".ainotate/archive/0001")).unwrap();
+        }
+        let recovered = NoteStore::open(project.path()).unwrap();
+        let (note, files) = recovered.get(id).unwrap();
+        assert_eq!(note.front.status, Status::Closed);
+        assert!(files.crop.is_file());
+        assert_eq!(files.dir, store.root().join(".ainotate/archive/0001"));
+        assert!(!store.root().join(".ainotate/.closing").exists());
+    }
+}
+
+#[test]
 fn project_root_of_subdir_is_repo_root() {
     let dir = tempfile::tempdir().unwrap();
     git_init(dir.path());
