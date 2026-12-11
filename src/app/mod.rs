@@ -1,9 +1,12 @@
 pub mod alerts;
+mod browser;
 pub mod chrome_control;
 mod freeze;
 pub mod hotkeys;
+mod notes;
 pub mod overlay;
 pub mod status_item;
+mod webkit;
 
 use crate::{
     capture::Capturer,
@@ -17,6 +20,7 @@ use crate::{
     store::note::Status,
 };
 use anyhow::Context;
+use browser::ReviewBrowser;
 use chrome_control::ChromeControl;
 use dispatch2::DispatchQueue;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState, hotkey::Code};
@@ -24,7 +28,7 @@ use hotkeys::{HotkeyAction, Hotkeys};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
-    NSRunningApplication, NSWorkspace,
+    NSRunningApplication, NSWindow, NSWorkspace,
 };
 use objc2_foundation::NSURL;
 use std::{
@@ -40,7 +44,7 @@ use tokio::{
     time::timeout,
 };
 
-type Manager = ReviewManager<ChromeControl, AppUi>;
+type Manager = ReviewManager<ReviewBrowser, AppUi>;
 thread_local! { static APP: OnceCell<App> = const { OnceCell::new() }; }
 
 fn with_app(f: impl FnOnce(&App)) {
@@ -68,7 +72,20 @@ fn require_capture_shortcuts(failures: Vec<String>) -> Result<(), IpcError> {
     })
 }
 
-pub struct AppUi;
+pub struct AppUi {
+    browser: ReviewBrowser,
+}
+
+async fn prepare_display() -> anyhow::Result<Arc<Capturer>> {
+    let result = timeout(
+        Duration::from_secs(5),
+        tokio::task::spawn_blocking(Capturer::prefetch),
+    )
+    .await
+    .context("Timed out preparing display capture")??;
+    result.map(Arc::new).context("Enable ainotate in System Settings › Privacy & Security › Screen & System Audio Recording. Use + to add ainotate.app if it is missing, then reopen ainotate.")
+}
+
 impl Ui for AppUi {
     async fn confirm_switch(&self, active: &Path, requested: &Path) -> bool {
         let (tx, rx) = oneshot::channel();
@@ -79,22 +96,23 @@ impl Ui for AppUi {
         rx.await.unwrap_or(false)
     }
     async fn prepare_review(&self, origin: Origin) -> Result<(), IpcError> {
-        let capture = timeout(Duration::from_secs(5), async {
-            tokio::task::spawn_blocking(Capturer::prefetch).await?
-        })
-        .await
-        .context("Timed out preparing display capture")
-        .and_then(|result| result)
-        .map_err(|error| {
-            let message = format!(
-                "Enable ainotate in System Settings › Privacy & Security › Screen & System Audio Recording. Use + to add ainotate.app if it is missing, then reopen ainotate.\n\n{error}"
-            );
-            if origin != Origin::Menu {
-                let message = message.clone();
-                on_main(move |app| alerts::message(app.mtm, "Screen capture unavailable", &message));
-            }
-            IpcError { code: ErrorCode::InvalidState, message }
-        })?;
+        let capture = if self.browser.has_local_page() {
+            None
+        } else {
+            Some(prepare_display().await.map_err(|error| {
+                let message = format!("{error:#}");
+                if origin != Origin::Menu {
+                    let message = message.clone();
+                    on_main(move |app| {
+                        alerts::message(app.mtm, "Screen capture unavailable", &message)
+                    });
+                }
+                IpcError {
+                    code: ErrorCode::InvalidState,
+                    message,
+                }
+            })?)
+        };
 
         let (tx, rx) = oneshot::channel();
         on_main(move |app| {
@@ -107,7 +125,7 @@ impl Ui for AppUi {
             ]);
             let ready = require_capture_shortcuts(failures);
             if ready.is_ok() {
-                app.capture.replace(Some(Arc::new(capture)));
+                app.capture.replace(capture);
             } else {
                 app.clear_capture();
             }
@@ -134,8 +152,9 @@ impl Ui for AppUi {
     fn review_changed(&self, _: Option<ActiveReviewInfo>) {
         on_main(App::review_changed);
     }
-    fn notes_changed(&self) {
-        on_main(App::refresh_status);
+    fn notes_changed(&self, root: &Path) {
+        let root = root.to_owned();
+        on_main(move |app| app.notes_changed(&root));
     }
 }
 
@@ -145,6 +164,7 @@ pub struct App {
     manager: Arc<Manager>,
     chrome: ChromeControl,
     status: status_item::StatusItem,
+    notes: OnceCell<Retained<notes::NotesWindow>>,
     inbox: PathBuf,
     hotkeys: RefCell<Hotkeys>,
     capture: RefCell<Option<Arc<Capturer>>>,
@@ -174,7 +194,57 @@ impl App {
         let manager = self.manager.clone();
         self.runtime.spawn(async move { manager.end().await });
     }
-    fn show_notes(&self) {
+    fn open_notes(&self) {
+        self.workspace().open(self);
+    }
+    fn workspace(&self) -> &notes::NotesWindow {
+        self.notes.get_or_init(|| notes::NotesWindow::new(self.mtm))
+    }
+    fn open_in_chrome(&self, url: String) {
+        let Some((session, _)) = self.manager.active_session() else {
+            return;
+        };
+        let manager = self.manager.clone();
+        self.runtime.spawn(async move {
+            let result = manager.open_in_chrome(&session, &url).await;
+            on_main(move |app| {
+                if !app.current(&session) {
+                    return;
+                }
+                if let Err(error) = result {
+                    alerts::message(app.mtm, "Couldn’t open review Chrome", &error.message);
+                } else if let Some(chrome) = app.chrome.current().and_then(|c| {
+                    NSRunningApplication::runningApplicationWithProcessIdentifier(
+                        c.browser_pid as i32,
+                    )
+                }) {
+                    NSApplication::sharedApplication(app.mtm).yieldActivationToApplication(&chrome);
+                    chrome.activateWithOptions(NSApplicationActivationOptions::empty());
+                }
+            });
+        });
+    }
+    fn last_notes_project(&self) -> Option<PathBuf> {
+        let notes = self.status.last_notes()?;
+        notes
+            .parent()?
+            .parent()
+            .filter(|root| root.is_dir())
+            .map(Path::to_owned)
+    }
+    fn notes_changed(&self, root: &Path) {
+        if let Some(notes) = self.notes.get() {
+            notes.refresh_project(root);
+        }
+        if self
+            .manager
+            .active_store()
+            .is_some_and(|s| s.root() == root)
+        {
+            self.refresh_status();
+        }
+    }
+    fn show_notes_in_finder(&self) {
         let known = self
             .manager
             .active_store()
@@ -268,14 +338,28 @@ impl App {
         self.freezing.set(false);
         if let Some(overlay) = overlay {
             overlay.close();
-            if let Some(previous) = previous {
-                NSApplication::sharedApplication(self.mtm).yieldActivationToApplication(&previous);
-                previous.activateWithOptions(NSApplicationActivationOptions::empty());
-            }
+            self.restore_focus(previous);
+        }
+    }
+
+    fn restore_focus(&self, previous: Option<Retained<NSRunningApplication>>) {
+        if let Some(previous) =
+            previous.filter(|p| p.processIdentifier() != std::process::id() as i32)
+        {
+            NSApplication::sharedApplication(self.mtm).yieldActivationToApplication(&previous);
+            previous.activateWithOptions(NSApplicationActivationOptions::empty());
         }
     }
 
     fn on_hotkey(&self, action: HotkeyAction) {
+        self.start_freeze(action, false);
+    }
+
+    fn annotate_page(&self) {
+        self.start_freeze(HotkeyAction::Annotate, true);
+    }
+
+    fn start_freeze(&self, action: HotkeyAction, from_toolbar: bool) {
         let t0 = Instant::now();
         if self.overlay.borrow().is_some() || self.freezing.get() {
             return;
@@ -283,24 +367,79 @@ impl App {
         let Some(session) = self.session.borrow().clone().filter(|s| self.current(s)) else {
             return;
         };
-        let Some(capture) = self.capture.borrow().clone() else {
-            return;
-        };
         let Some(top) = overlay::screen_top(self.mtm) else {
             return;
         };
         let point = NSEvent::mouseLocation();
-        let cursor = (point.x, top - point.y);
+        let mut cursor = (point.x, top - point.y);
+        let pointer_at_freeze = cursor;
+        let page = self.notes.get().and_then(|window| window.page());
+        let review_window = page.as_ref().and_then(|page| page.visible_window());
+        let native = page.as_ref().and_then(|page| {
+            let bounds = page.viewport(top)?;
+            if action != HotkeyAction::Annotate {
+                return None;
+            }
+            if from_toolbar {
+                if !bounds.contains(cursor) {
+                    cursor = (bounds.x + bounds.width / 2., bounds.y + bounds.height / 2.);
+                }
+            } else if !bounds.contains(cursor)
+                || review_window.map(|id| id as isize)
+                    != Some(NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+                        point, 0, self.mtm,
+                    ))
+            {
+                return None;
+            }
+            Some(page.freeze(bounds, pointer_at_freeze, t0))
+        });
+        if from_toolbar && native.is_none() {
+            return;
+        }
         *self.previous.borrow_mut() = NSWorkspace::sharedWorkspace().frontmostApplication();
         self.freezing.set(true);
         let chrome = self.chrome.current();
+        let capture = self.capture.borrow().clone();
         self.runtime.spawn(async move {
-            let result = freeze::freeze(capture, chrome, cursor, t0).await;
+            let (capture_id, result) = if let Some((id, future)) = native {
+                (Some(id), future.await)
+            } else {
+                let result = async {
+                    let capture = match capture {
+                        Some(capture) => capture,
+                        None => {
+                            let capture = prepare_display().await?;
+                            let prepared = capture.clone();
+                            let session = session.clone();
+                            on_main(move |app| {
+                                if app.current(&session) {
+                                    app.capture.replace(Some(prepared));
+                                }
+                            });
+                            capture
+                        }
+                    };
+                    freeze::freeze(capture, chrome, review_window, cursor, t0).await
+                }
+                .await;
+                (None, result)
+            };
             on_main(move |app| {
                 if !app.current(&session) {
                     return;
                 }
                 app.freezing.set(false);
+                if let Some(id) = capture_id
+                    && !app
+                        .notes
+                        .get()
+                        .and_then(|w| w.page())
+                        .is_some_and(|p| p.is_current_capture(id))
+                {
+                    app.previous.borrow_mut().take();
+                    return;
+                }
                 match result {
                     Ok(frozen) => {
                         let overlay =
@@ -310,11 +449,7 @@ impl App {
                     }
                     Err(error) => {
                         alerts::message(app.mtm, "Couldn’t freeze screen", &error.to_string());
-                        if let Some(previous) = app.previous.borrow_mut().take() {
-                            NSApplication::sharedApplication(app.mtm)
-                                .yieldActivationToApplication(&previous);
-                            previous.activateWithOptions(NSApplicationActivationOptions::empty());
-                        }
+                        app.restore_focus(app.previous.borrow_mut().take());
                     }
                 }
             });
@@ -333,14 +468,14 @@ pub fn run_app() -> ! {
         .expect("create app runtime");
     let paths = Paths::from_env();
     let chrome = ChromeControl::new(paths.chrome_profile);
-    let manager = Arc::new(ReviewManager::new(
-        chrome.clone(),
-        AppUi,
-        paths.inbox.clone(),
-    ));
+    let browser = ReviewBrowser::new(chrome.clone());
+    let is_closed = browser.closed_check();
+    let ui = AppUi {
+        browser: browser.clone(),
+    };
+    let manager = Arc::new(ReviewManager::new(browser, ui, paths.inbox.clone()));
     let weak = Arc::downgrade(&manager);
     let handle = runtime.handle().clone();
-    let is_closed = chrome.closed_check();
     chrome.set_on_closed(Box::new(move || {
         if let Some(manager) = weak.upgrade() {
             let is_closed = is_closed.clone();
@@ -355,6 +490,7 @@ pub fn run_app() -> ! {
         manager: manager.clone(),
         chrome,
         status: status_item::StatusItem::new(mtm, &paths.inbox),
+        notes: OnceCell::new(),
         inbox: paths.inbox,
         hotkeys: RefCell::default(),
         capture: RefCell::default(),

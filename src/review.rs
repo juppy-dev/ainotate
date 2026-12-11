@@ -19,6 +19,9 @@ use crate::{
 pub trait BrowserControl: Send + Sync + 'static {
     fn launch(&self, url: &str) -> impl Future<Output = Result<(), String>> + Send;
     fn open_tab(&self, url: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn open_in_chrome(&self, url: &str) -> impl Future<Output = Result<(), String>> + Send {
+        self.open_tab(url)
+    }
     fn disconnect(&self) {}
 }
 
@@ -28,7 +31,7 @@ pub trait Ui: Send + Sync + 'static {
         std::future::ready(Ok(()))
     }
     fn review_changed(&self, active: Option<ActiveReviewInfo>);
-    fn notes_changed(&self) {}
+    fn notes_changed(&self, _root: &Path) {}
 }
 
 #[derive(Clone, Debug)]
@@ -148,6 +151,24 @@ impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
         self.end_if(|| true).await;
     }
 
+    pub async fn open_in_chrome(
+        &self,
+        session: &Arc<ActiveReviewInfo>,
+        url: &str,
+    ) -> Result<(), IpcError> {
+        let _transition = self.transition.lock().await;
+        if self
+            .active_session()
+            .is_some_and(|(active, _)| Arc::ptr_eq(&active, session))
+        {
+            self.browser
+                .open_in_chrome(url)
+                .await
+                .map_err(chrome_error)?;
+        }
+        Ok(())
+    }
+
     /// Recheck the browser connection after any pending review transition completes.
     pub async fn end_if(&self, condition: impl FnOnce() -> bool + Send) {
         let _transition = self.transition.lock().await;
@@ -264,12 +285,7 @@ impl<B: BrowserControl, U: Ui> Handler for ReviewManager<B, U> {
             } => {
                 let store = self.store_for(&project_dir)?;
                 let status = store.resolve(id, &summary).map_err(store_error)?;
-                if self
-                    .active_store()
-                    .is_some_and(|active| Arc::ptr_eq(&active, &store))
-                {
-                    self.ui.notes_changed();
-                }
+                self.ui.notes_changed(store.root());
                 Ok(Reply::Resolved(ResolveResult {
                     id,
                     status,

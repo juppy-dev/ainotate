@@ -95,7 +95,7 @@ impl Ui for Interface {
     fn review_changed(&self, review: Option<ActiveReviewInfo>) {
         self.states.lock().unwrap().push(review);
     }
-    fn notes_changed(&self) {
+    fn notes_changed(&self, _: &Path) {
         self.note_updates.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -158,6 +158,26 @@ async fn same_project_reuses_and_opens_tab() {
         ["launch http://site.test", "open http://site.test/news"]
     );
     assert!(ui.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn chrome_handoff_belongs_to_the_session_that_requested_it() {
+    let project = tempfile::tempdir().unwrap();
+    let (manager, browser, _) = setup(project.path());
+    let url = "http://localhost:4321/";
+    manager.start(url, None, Origin::Menu).await.unwrap();
+    let (session, _) = manager.active_session().unwrap();
+    manager.open_in_chrome(&session, url).await.unwrap();
+    assert_eq!(
+        browser.calls.lock().unwrap().last().unwrap(),
+        &format!("open {url}")
+    );
+
+    manager.end().await;
+    manager.start(url, None, Origin::Menu).await.unwrap();
+    let calls = browser.calls.lock().unwrap().clone();
+    manager.open_in_chrome(&session, url).await.unwrap();
+    assert_eq!(*browser.calls.lock().unwrap(), calls);
 }
 
 #[tokio::test]
@@ -554,7 +574,7 @@ async fn notes_api_works_without_active_review() {
     assert!(
         matches!(resolved, Reply::Resolved(ref result) if result.status == Status::Resolved && !result.after_shot)
     );
-    assert_eq!(ui.note_updates.load(Ordering::SeqCst), 0);
+    assert_eq!(ui.note_updates.load(Ordering::SeqCst), 1);
     let invalid_transition = manager
         .handle(Request::ResolveNote {
             project_dir: root.clone(),

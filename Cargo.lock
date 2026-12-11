@@ -27,6 +27,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-service-management",
+ "objc2-web-kit",
  "rmcp",
  "screencapturekit",
  "serde",
@@ -1030,6 +1031,20 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-security",
+]
+
+[[package]]
+name = "objc2-web-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
 ]
 
 [[package]]

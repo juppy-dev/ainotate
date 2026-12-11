@@ -27,38 +27,73 @@ pub struct Hit {
     pub screen: Rect,
 }
 
+pub(super) enum PageEngine {
+    Chrome {
+        chrome: Arc<ReviewChrome>,
+        session: String,
+    },
+    WebKit {
+        capture: u64,
+    },
+}
+
 pub struct PageSnapshot {
-    pub chrome: Arc<ReviewChrome>,
-    pub session: String,
+    pub(super) engine: PageEngine,
     pub metrics: WindowMetrics,
     pub keydown: Option<Hit>,
 }
 
 impl PageSnapshot {
-    pub async fn hit(&self, node: i64) -> Option<Hit> {
-        let (mut target, source) = context::target_info(&self.chrome.cdp, &self.session, node)
-            .await
-            .ok()?;
+    fn hit(&self, node: i64, mut target: Target, source: Option<Source>) -> Hit {
+        if let Some(hit) = self.keydown.as_ref().filter(|hit| hit.node == node) {
+            return hit.clone();
+        }
         target.hover = false;
         let screen = self.metrics.viewport_to_screen(target.bbox);
-        Some(Hit {
+        Hit {
             node,
             target,
             source,
             screen,
-        })
+        }
     }
     pub async fn hit_at(&self, p: (f64, f64)) -> Option<Hit> {
         let point = self.metrics.screen_to_viewport(p)?;
-        let node = context::node_at(&self.chrome.cdp, &self.session, point)
-            .await
-            .ok()??;
-        if let Some(hit) = &self.keydown
-            && hit.node == node
-        {
-            return Some(hit.clone());
+        Some(match &self.engine {
+            PageEngine::Chrome { chrome, session } => {
+                let node = context::node_at(&chrome.cdp, session, point).await.ok()??;
+                if let Some(hit) = self.keydown.as_ref().filter(|h| h.node == node) {
+                    return Some(hit.clone());
+                }
+                let (target, source) = context::target_info(&chrome.cdp, session, node)
+                    .await
+                    .ok()?;
+                self.hit(node, target, source)
+            }
+            PageEngine::WebKit { capture } => {
+                let hit = super::webkit::lookup(*capture, format!("at({}, {})", point.0, point.1))
+                    .await?;
+                self.hit(hit.node, hit.target, hit.source)
+            }
+        })
+    }
+
+    pub async fn parent(&self, node: i64) -> Option<Hit> {
+        match &self.engine {
+            PageEngine::Chrome { chrome, session } => {
+                let parent = context::parent_element(&chrome.cdp, session, node)
+                    .await
+                    .ok()??;
+                let (target, source) = context::target_info(&chrome.cdp, session, parent)
+                    .await
+                    .ok()?;
+                Some(self.hit(parent, target, source))
+            }
+            PageEngine::WebKit { capture } => {
+                let hit = super::webkit::lookup(*capture, format!("parent({node})")).await?;
+                Some(self.hit(hit.node, hit.target, hit.source))
+            }
         }
-        self.hit(node).await
     }
 }
 
@@ -72,15 +107,18 @@ pub struct Frozen {
 pub async fn freeze(
     capture: Arc<Capturer>,
     chrome: Option<Arc<ReviewChrome>>,
+    review_window: Option<u32>,
     cursor: (f64, f64),
     t0: Instant,
 ) -> Result<Frozen> {
     let screen = capture.clone();
-    let frame = tokio::task::spawn_blocking(move || screen.display_at(cursor));
+    let frame = tokio::task::spawn_blocking(move || {
+        screen.display_with_review_window(cursor, review_window)
+    });
     let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
     let window = tokio::time::timeout_at(
         deadline,
-        tokio::task::spawn_blocking(move || capture.window_at(cursor)),
+        tokio::task::spawn_blocking(move || capture.window_with_review_at(cursor, review_window)),
     )
     .await
     .ok()
@@ -102,25 +140,23 @@ pub async fn freeze(
         let (_, metrics) = pages.into_iter().find(|(s, _)| s == &session)?;
         let sample = context::pointer_sample(&chrome.cdp, &session).await?;
         let point = metrics.verified_point(cursor, sample)?;
-        let mut page = PageSnapshot {
-            chrome,
-            session,
-            metrics,
-            keydown: None,
-        };
-        if let Ok(Some(node)) = context::node_at(&page.chrome.cdp, &page.session, point).await
-            && let Ok((target, source)) =
-                context::target_info(&page.chrome.cdp, &page.session, node).await
+        let mut keydown = None;
+        if let Ok(Some(node)) = context::node_at(&chrome.cdp, &session, point).await
+            && let Ok((target, source)) = context::target_info(&chrome.cdp, &session, node).await
         {
-            let screen = page.metrics.viewport_to_screen(target.bbox);
-            page.keydown = Some(Hit {
+            let screen = metrics.viewport_to_screen(target.bbox);
+            keydown = Some(Hit {
                 node,
                 target,
                 source,
                 screen,
             });
         }
-        Some(page)
+        Some(PageSnapshot {
+            engine: PageEngine::Chrome { chrome, session },
+            metrics,
+            keydown,
+        })
     };
     let (frame, page) = tokio::join!(frame, tokio::time::timeout_at(deadline, lookup));
     let frame = frame??;
@@ -188,8 +224,14 @@ impl Frozen {
                 y: crop.y - viewport.y,
                 ..crop
             },
-            app: if page.is_some() {
-                Some("Google Chrome (review)".into())
+            app: if let Some(page) = page {
+                Some(
+                    match page.engine {
+                        PageEngine::Chrome { .. } => "Google Chrome (review)",
+                        PageEngine::WebKit { .. } => "ainotate (WebKit)",
+                    }
+                    .into(),
+                )
             } else {
                 self.window.as_ref().map(|w| {
                     if w.title.is_empty() {

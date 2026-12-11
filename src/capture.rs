@@ -22,6 +22,25 @@ pub struct DisplayFrame {
 }
 
 impl DisplayFrame {
+    pub(crate) fn from_snapshot(image: &NSImage, bounds_pt: Rect) -> Result<Self> {
+        let cg =
+            unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }
+                .context("WebKit returned no snapshot pixels")?;
+        // Transfer the +1 CGImage from AppKit to the same pixel reader used by display captures.
+        let image = unsafe { CGImage::from_raw(Retained::into_raw(cg).cast()) };
+        let scale = image.width() as f64 / bounds_pt.width;
+        ensure!(
+            scale.is_finite()
+                && scale > 0.
+                && (bounds_pt.height * scale - image.height() as f64).abs() <= 1.,
+            "The page changed size during capture. Try again."
+        );
+        Ok(Self {
+            bounds_pt,
+            scale,
+            image: Some(image),
+        })
+    }
     #[doc(hidden)]
     pub fn test_frame(bounds_pt: Rect, scale: f64) -> Self {
         Self {
@@ -118,7 +137,20 @@ impl Capturer {
     }
 
     pub fn display_at(&self, p: (f64, f64)) -> Result<DisplayFrame> {
+        self.display_with_review_window(p, None)
+    }
+
+    pub(crate) fn display_with_review_window(
+        &self,
+        p: (f64, f64),
+        review_window: Option<u32>,
+    ) -> Result<DisplayFrame> {
         let mut content = self.content.lock().unwrap();
+        if let Some(id) = review_window
+            && !content.windows().iter().any(|w| w.window_id() == id)
+        {
+            *content = SCShareableContent::get()?;
+        }
         let (display, bounds_pt) = match current_display_at(&content, p) {
             Some(display) => display,
             None => {
@@ -128,6 +160,8 @@ impl Capturer {
             }
         };
         let apps = content.applications();
+        let review_window = review_window
+            .and_then(|id| content.windows().into_iter().find(|w| w.window_id() == id));
         drop(content);
         let own: Vec<_> = apps
             .iter()
@@ -135,7 +169,7 @@ impl Capturer {
             .collect();
         let filter = SCContentFilter::create()
             .with_display(&display)
-            .with_excluding_applications(&own, &[])
+            .with_excluding_applications(&own, &review_window.iter().collect::<Vec<_>>())
             .with_include_menu_bar(true)
             .build()?;
         let scale = f64::from(filter.point_pixel_scale());
@@ -156,6 +190,14 @@ impl Capturer {
     }
 
     pub fn window_at(&self, p: (f64, f64)) -> Option<WindowAtPoint> {
+        self.window_with_review_at(p, None)
+    }
+
+    pub(crate) fn window_with_review_at(
+        &self,
+        p: (f64, f64),
+        review_window: Option<u32>,
+    ) -> Option<WindowAtPoint> {
         let options =
             CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
         let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID)?;
@@ -163,7 +205,11 @@ impl Capturer {
         let windows = unsafe { &*std::ptr::from_ref(&*windows).cast::<NSArray<NSDictionary>>() };
         windows.iter().find_map(|item| {
             let owner_pid = number(&item, ns_string!("kCGWindowOwnerPID"))? as i32;
-            if owner_pid == self.own_pid || number(&item, ns_string!("kCGWindowLayer"))? != 0. {
+            let own_excluded = owner_pid == self.own_pid
+                && !review_window.is_some_and(|id| {
+                    number(&item, ns_string!("kCGWindowNumber")) == Some(f64::from(id))
+                });
+            if own_excluded || number(&item, ns_string!("kCGWindowLayer"))? != 0. {
                 return None;
             }
             let bounds = item

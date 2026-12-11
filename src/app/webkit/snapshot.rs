@@ -1,0 +1,165 @@
+use super::{
+    super::{
+        freeze::{Frozen, Hit, PageEngine, PageSnapshot},
+        on_main,
+    },
+    LocalPage,
+};
+use crate::{
+    capture::DisplayFrame,
+    chrome::context::{WINDOW_METRICS_JS, WindowMetrics},
+    geom::Rect,
+    store::note::{Source, Target},
+};
+use anyhow::{Context, Result};
+use block2::RcBlock;
+use objc2::{DefinedClass, MainThreadOnly, runtime::AnyObject};
+use objc2_app_kit::NSImage;
+use objc2_foundation::{NSError, NSString};
+use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView};
+use serde::Deserialize;
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+use tokio::{sync::oneshot, time::timeout};
+
+#[derive(Deserialize)]
+pub(in crate::app) struct Element {
+    pub node: i64,
+    #[serde(flatten)]
+    pub target: Target,
+    pub source: Option<Source>,
+}
+
+#[derive(Deserialize)]
+struct Inspection {
+    metrics: WindowMetrics,
+    hit: Option<Element>,
+}
+
+fn evaluate(web: &WKWebView, js: &str, complete: impl FnOnce(Option<String>) + 'static) {
+    let callback = Cell::new(Some(complete));
+    let block = RcBlock::new(move |value: *mut AnyObject, _: *mut NSError| {
+        if let Some(complete) = callback.take() {
+            let string = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>());
+            complete(string.map(|s| s.to_string()));
+        }
+    });
+    unsafe {
+        web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            &NSString::from_str(&format!("JSON.stringify({js})")),
+            None,
+            &WKContentWorld::defaultClientWorld(web.mtm()),
+            Some(&block),
+        );
+    }
+}
+
+pub(in crate::app) async fn lookup(capture: u64, query: String) -> Option<Element> {
+    let (tx, rx) = oneshot::channel();
+    on_main(move |app| {
+        let Some(page) = app
+            .notes
+            .get()
+            .and_then(|window| window.page())
+            .filter(|page| page.is_current_capture(capture))
+        else {
+            return;
+        };
+        let js = format!(
+            "globalThis.ainotateCapture?.id === {capture} ? ainotateCapture.{query} : null"
+        );
+        evaluate(&page.ivars().web, &js, move |value| {
+            let _ = tx.send(value);
+        });
+    });
+    let json = timeout(Duration::from_millis(300), rx).await.ok()?.ok()??;
+    serde_json::from_str(&json).ok()
+}
+
+pub(super) fn freeze(
+    page: &LocalPage,
+    bounds: Rect,
+    cursor: (f64, f64),
+    t0: Instant,
+) -> (u64, impl Future<Output = Result<Frozen>> + Send + use<>) {
+    static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
+    let capture = NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed);
+    let f = page.ivars();
+    f.capture.set(capture);
+    let (meta_tx, meta_rx) = oneshot::channel();
+    let js = format!(
+        "({})(({}), {}, {capture}, {}, {})",
+        include_str!("capture.js"),
+        include_str!("../../chrome/target_info.js"),
+        WINDOW_METRICS_JS,
+        cursor.0 - bounds.x,
+        cursor.1 - bounds.y
+    );
+    evaluate(&f.web, &js, move |value| {
+        let _ = meta_tx.send(value);
+    });
+
+    let (image_tx, image_rx) = oneshot::channel();
+    let sender = Cell::new(Some(image_tx));
+    let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        let Some(tx) = sender.take() else { return };
+        let frame = unsafe { image.as_ref() }
+            .context("WebKit returned no page image")
+            .and_then(|image| DisplayFrame::from_snapshot(image, bounds));
+        let _ = tx.send(match unsafe { error.as_ref() } {
+            Some(e) => Err(anyhow::anyhow!("{}", e.localizedDescription())),
+            None => frame,
+        });
+    });
+    unsafe {
+        let config = WKSnapshotConfiguration::new(page.mtm());
+        config.setAfterScreenUpdates(false);
+        f.web
+            .takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
+    }
+    (capture, async move {
+        let (image, metadata) = tokio::join!(
+            timeout(Duration::from_secs(2), image_rx),
+            timeout(Duration::from_millis(200), meta_rx),
+        );
+        let reply = image.context("WebKit timed out capturing the page")?;
+        let frame = reply.context("The WebKit snapshot was cancelled")??;
+        let page = metadata
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Inspection>(&json).ok())
+            .and_then(|Inspection { mut metrics, hit }| {
+                // JavaScript reports the outer window. The frozen pixels start at the embedded view.
+                metrics.screen_x = bounds.x;
+                metrics.screen_y = bounds.y;
+                metrics.outer_w = metrics.inner_w;
+                metrics.outer_h = metrics.inner_h;
+                if !metrics.viewport_rect_screen().approx_eq(&bounds, 1.)
+                    || !metrics.matches_display_scale(frame.scale)
+                {
+                    return None;
+                }
+                let keydown = hit.map(|h| Hit {
+                    screen: metrics.viewport_to_screen(h.target.bbox),
+                    node: h.node,
+                    target: h.target,
+                    source: h.source,
+                });
+                Some(PageSnapshot {
+                    engine: PageEngine::WebKit { capture },
+                    metrics,
+                    keydown,
+                })
+            });
+        Ok(Frozen {
+            frame,
+            page,
+            window: None,
+            t0,
+        })
+    })
+}

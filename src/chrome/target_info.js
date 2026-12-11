@@ -1,4 +1,4 @@
-function () {
+function (savedSources) {
   const element = this.nodeType === Node.ELEMENT_NODE ? this : this.parentElement;
   const generated = /^(astro|css|sc|jsx|svelte)-[A-Za-z0-9]{4,}$|[A-Za-z]+_[A-Za-z0-9]{5,}$/;
   const unique = value => document.querySelectorAll(value).length === 1;
@@ -31,15 +31,17 @@ function () {
     if (value && !omit.has(value)) styles[property] = value;
   }
 
-  const owner = element.closest("[data-astro-source-file]");
   let source = null;
-  if (owner) {
-    const file = owner.getAttribute("data-astro-source-file");
-    const loc = (owner.getAttribute("data-astro-source-loc") || "").match(/^(\d+)(?::(\d+))?$/);
-    if (file) source = {
+  for (let owner = element; owner; owner = owner.parentElement) {
+    const saved = savedSources?.get(owner);
+    const file = owner.getAttribute("data-astro-source-file") || saved?.["data-astro-source-file"];
+    if (!file) continue;
+    const loc = (owner.getAttribute("data-astro-source-loc") || saved?.["data-astro-source-loc"] || "").match(/^(\d+)(?::(\d+))?$/);
+    source = {
       file, line: loc ? Number(loc[1]) : null, column: loc && loc[2] ? Number(loc[2]) : null,
       component: file.split("/").pop().replace(/\.[^.]+$/, "")
     };
+    break;
   }
   const { x, y, width, height } = element.getBoundingClientRect();
   const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim();

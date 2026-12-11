@@ -146,19 +146,20 @@ pub(crate) async fn pointer_sample(cdp: &Cdp, session: &str) -> Option<[f64; 4]>
     serde_json::from_value(sample["result"]["value"].clone()).ok()
 }
 
-pub async fn metrics(cdp: &Cdp, session: &str) -> Result<WindowMetrics, CdpError> {
-    let expression = r#"({
+pub(crate) const WINDOW_METRICS_JS: &str = r#"({
         screen_x:screenX, screen_y:screenY, outer_w:outerWidth, outer_h:outerHeight,
         inner_w:innerWidth, inner_h:innerHeight, dpr:devicePixelRatio, scroll_x:scrollX, scroll_y:scrollY,
         visible:document.visibilityState === 'visible', url:location.href,
         color_scheme:matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
         reduced_motion:matchMedia('(prefers-reduced-motion: reduce)').matches
     })"#;
+
+pub async fn metrics(cdp: &Cdp, session: &str) -> Result<WindowMetrics, CdpError> {
     let result = cdp
         .call(
             Some(session),
             "Runtime.evaluate",
-            json!({"expression":expression,"returnByValue":true}),
+            json!({"expression":WINDOW_METRICS_JS,"returnByValue":true}),
         )
         .await?;
     serde_json::from_value(result["result"]["value"].clone())

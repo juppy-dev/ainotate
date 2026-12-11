@@ -250,12 +250,7 @@ impl Overlay {
                 let page = frozen.page.as_ref().unwrap();
                 let hit = match request {
                     Lookup::Pointer(p, _) => page.hit_at(p).await,
-                    Lookup::Parent(node) => {
-                        match context::parent_element(&page.chrome.cdp, &page.session, node).await {
-                            Ok(Some(parent)) => page.hit(parent).await,
-                            _ => None,
-                        }
-                    }
+                    Lookup::Parent(node) => page.parent(node).await,
                 };
                 on_main(move |app| {
                     let overlay = app.overlay.borrow().clone();
@@ -540,7 +535,7 @@ impl Overlay {
                     o.saving.set(false);
                     match result {
                         Ok(Some(_)) => {
-                            app.refresh_status();
+                            app.notes_changed(&session.project_root);
                             if keep {
                                 o.reset();
                                 o.lookup(Lookup::Pointer(o.cursor.get(), false));

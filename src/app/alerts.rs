@@ -79,7 +79,7 @@ define_class!(
     }
 );
 
-fn choose_folder(mtm: MainThreadMarker) -> Option<PathBuf> {
+pub(super) fn choose_folder(mtm: MainThreadMarker) -> Option<PathBuf> {
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setTitle(Some(ns_string!("Choose a project folder")));
     panel.setPrompt(Some(ns_string!("Choose Folder")));

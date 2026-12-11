@@ -1,11 +1,14 @@
-use super::{alerts, with_app};
+use super::{alerts, browser, with_app};
 use crate::review::ActiveReviewInfo;
 use objc2::{
-    MainThreadMarker, MainThreadOnly, define_class, rc::Retained, runtime::AnyObject, sel,
+    MainThreadMarker, MainThreadOnly, define_class,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
+    sel,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAccessibility, NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults, ns_string};
 use std::path::{Path, PathBuf};
@@ -23,13 +26,28 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     struct MenuActions;
     unsafe impl NSObjectProtocol for MenuActions {}
+    unsafe impl NSApplicationDelegate for MenuActions {
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _: &NSApplication, _: bool) -> bool {
+            with_app(|app| app.open_notes());
+            true
+        }
+    }
     impl MenuActions {
         #[unsafe(method(startReview:))]
         fn start(&self, _: &AnyObject) {
             if let Some(request) = alerts::review_request(self.mtm()) { with_app(|app| app.start_menu(request)); }
         }
-        #[unsafe(method(showNotes:))]
-        fn show_notes(&self, _: &AnyObject) { with_app(|app| app.show_notes()); }
+        #[unsafe(method(openNotes:))]
+        fn open_notes(&self, _: &AnyObject) { with_app(|app| app.open_notes()); }
+        #[unsafe(method(toggleLocalWindow:))]
+        fn toggle_local_window(&self, item: &NSMenuItem) {
+            let enabled = !browser::native_local_reviews();
+            browser::set_native_local_reviews(enabled);
+            item.setState(isize::from(enabled));
+        }
+        #[unsafe(method(showNotesInFinder:))]
+        fn show_notes_in_finder(&self, _: &AnyObject) { with_app(|app| app.show_notes_in_finder()); }
         #[unsafe(method(endReview:))]
         fn end(&self, _: &AnyObject) { with_app(|app| app.end_review()); }
         #[unsafe(method(quit:))]
@@ -50,6 +68,9 @@ impl StatusItem {
     pub fn new(mtm: MainThreadMarker, inbox: &Path) -> Self {
         let actions: Retained<MenuActions> =
             unsafe { objc2::msg_send![mtm.alloc::<MenuActions>(), init] };
+        let app = NSApplication::sharedApplication(mtm);
+        app.setDelegate(Some(ProtocolObject::from_ref(&*actions)));
+        set_application_menu(mtm, &app, &actions);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
@@ -72,9 +93,25 @@ impl StatusItem {
                 empty,
             );
             start.setTarget(Some(&actions));
+            let native = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Use Native Window for Local Reviews"),
+                Some(sel!(toggleLocalWindow:)),
+                empty,
+            );
+            native.setTarget(Some(&actions));
+            native.setState(isize::from(browser::native_local_reviews()));
+            native.setToolTip(Some(ns_string!(
+                "Use WebKit for new localhost reviews. Hosted pages open in review Chrome."
+            )));
+            let open = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Open Notes"),
+                Some(sel!(openNotes:)),
+                ns_string!("l"),
+            );
+            open.setTarget(Some(&actions));
             let notes = menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Show Notes in Finder"),
-                Some(sel!(showNotes:)),
+                Some(sel!(showNotesInFinder:)),
                 empty,
             );
             notes.setTarget(Some(&actions));
@@ -147,4 +184,47 @@ impl StatusItem {
             button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         }
     }
+}
+
+fn set_application_menu(mtm: MainThreadMarker, app: &NSApplication, actions: &MenuActions) {
+    let main = NSMenu::new(mtm);
+    let submenu = |title: &NSString| {
+        let item = NSMenuItem::new(mtm);
+        let menu = NSMenu::initWithTitle(mtm.alloc(), title);
+        item.setSubmenu(Some(&menu));
+        main.addItem(&item);
+        menu
+    };
+    unsafe {
+        let application = submenu(ns_string!("ainotate"));
+        application.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Quit ainotate"),
+            Some(sel!(terminate:)),
+            ns_string!("q"),
+        );
+        let edit = submenu(ns_string!("Edit"));
+        for (title, action, key) in [
+            (ns_string!("Undo"), sel!(undo:), ns_string!("z")),
+            (ns_string!("Redo"), sel!(redo:), ns_string!("Z")),
+            (ns_string!("Cut"), sel!(cut:), ns_string!("x")),
+            (ns_string!("Copy"), sel!(copy:), ns_string!("c")),
+            (ns_string!("Paste"), sel!(paste:), ns_string!("v")),
+            (ns_string!("Select All"), sel!(selectAll:), ns_string!("a")),
+        ] {
+            edit.addItemWithTitle_action_keyEquivalent(title, Some(action), key);
+        }
+        let window = submenu(ns_string!("Window"));
+        let notes = window.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Open Notes"),
+            Some(sel!(openNotes:)),
+            ns_string!("l"),
+        );
+        notes.setTarget(Some(actions));
+        window.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Close Window"),
+            Some(sel!(performClose:)),
+            ns_string!("w"),
+        );
+    }
+    app.setMainMenu(Some(&main));
 }
