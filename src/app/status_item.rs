@@ -88,7 +88,7 @@ impl StatusItem {
             shortcuts.setEnabled(false);
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             let start = menu.addItemWithTitle_action_keyEquivalent(
-                ns_string!("Start review…"),
+                ns_string!("Start Review"),
                 Some(sel!(startReview:)),
                 empty,
             );
@@ -116,7 +116,7 @@ impl StatusItem {
             );
             notes.setTarget(Some(&actions));
             let end = menu.addItemWithTitle_action_keyEquivalent(
-                ns_string!("End review"),
+                ns_string!("End Review"),
                 Some(sel!(endReview:)),
                 empty,
             );

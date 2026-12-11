@@ -30,7 +30,7 @@ Use `--project /path/to/project` when starting elsewhere. A dedicated Chrome pro
 
 For a local dev server, turn on **◎ → Use Native Window for Local Reviews**. This setting applies to menu, CLI, and agent starts. HTTP and HTTPS addresses on `localhost`, IPv4 loopback, or `[::1]` open in ainotate. **Notes** and **Back to Page** switch views without losing your place. Choose **Annotate** to freeze the page, or hover an element and press **Hyper+A** to capture its hover state. **Open in Chrome** opens the current URL in the isolated review profile. Hosted reviews always use Chrome.
 
-To start from the menu bar, open **◎ → Start review…** and enter the website address. Leave **Save notes in** set to **Inbox**, or pick **Choose Project Folder…**. During a review, **◎** shows the open-note count and capture shortcuts.
+To start from the menu bar, open **◎ → Start Review** and enter the website address. Leave **Save notes in** set to **Inbox**, or pick **Choose Project Folder…**. During a review, **◎** shows the open-note count and capture shortcuts.
 
 **Hyper** means **Control + Option + Shift + Command**. Both shortcuts are active during a review.
 
