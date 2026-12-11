@@ -70,7 +70,13 @@ All of these were checked on 2026-12-06.
 
 ## 4. Approaches considered
 
-### How the app reads the page (decided: A)
+### How the app reads the page
+
+**Decision of 2026-12-08.** Local reviews will open in ainotate’s own window using the system WebKit engine. The page gets the window with an address field, Reload, Annotate, and Notes. Open in Chrome will use the existing isolated review profile for Chromium rendering and DevTools. Hosted reviews continue through that profile. The first delivery is the native Notes window. The local browser becomes the default after checks for live reload, animated hover capture, and memory use on a real development server. See the [delivery plan](../plans/2026-12-08-native-review-workspace.md).
+
+**Rollout, 2026-12-10.** WebKit is available through **Use Native Window for Local Reviews**. Combined app and WebKit helper RSS exceeded the active-review budget on the test project, so Chrome remains the default.
+
+These were the choices at M1:
 
 | | Approach | Trade-off |
 |---|---|---|
@@ -113,6 +119,7 @@ The app's components are shown in the diagram (§ architecture):
 - **Hotkeys:** Carbon `RegisterEventHotKey`, which needs no Accessibility permission. Registered only while a review is active.
 - **Capture engine:** ScreenCaptureKit (macOS 15.2+ APIs). A continuous `SCStream` runs during a review and serves both the instant freeze and the replay buffer. One-shot `SCScreenshotManager` captures are the fallback.
 - **Review Chrome controller:** launches and owns the review Chrome, holds a DevTools connection, installs the rAF gate, logs animations, and answers element and context queries.
+- **Local review window:** WKWebView shares an AppKit window with Notes. WebKit snapshots supply the frozen viewport. An isolated script reads elements and styles and retains Astro source locations when the dev toolbar removes its attributes. Notes hides the page without unloading it.
 - **Overlay:** the freeze-and-frame UI (§7).
 - **Notes store:** reads and writes the note folders (§8).
 - **Notes window and menu-bar dropdown:** §9.
@@ -129,7 +136,7 @@ A review can start in three ways:
 
 Starting a review:
 
-1. Launch the review Chrome, or reuse it if it's already running:
+1. For an opted-in loopback HTTP(S) URL, open the local page in ainotate. Otherwise launch the review Chrome, or reuse it if it's already running:
    - Binary: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`
    - Flags: `--user-data-dir=~/.ainotate/chrome-profile --remote-debugging-port=0 --no-first-run --no-default-browser-check <url>`
    - Read the port and browser WebSocket path from `<user-data-dir>/DevToolsActivePort`.
@@ -141,11 +148,11 @@ Starting a review:
 Only one review runs at a time:
 - If the user starts another review from the command line or the menu bar while one is active, the app asks them first.
 - If an agent calls `start_review` while a review for a different project is active, the tool returns at once with an error naming the active review, so the agent can ask the user to end it. It never blocks on a dialog. *(My call: Codex stops tool calls after 60 s.)*
-- `start_review` for the project that's already under review opens the URL in a new tab.
+- `start_review` for the project that's already under review navigates the native page or opens a new Chrome tab.
 
 `ainotate review` outside a git repo uses the current directory as the project and skips the `.git/info/exclude` entry. *(My call.)*
 
-The review stays open through every fix-and-verify round, because after-screenshots need the review Chrome. It ends when the user picks "End review" in the menu bar or quits the review Chrome. Ending a review stops the stream, unregisters the hotkeys, and disconnects from DevTools. The review Chrome profile stays on disk, so logins persist.
+The review stays open through each fix-and-verify round. **End review** unregisters the hotkeys, releases the embedded page, and disconnects from DevTools. Quitting Chrome ends a Chrome-only review; it does not end a native review with a Chrome comparison open. The review Chrome profile stays on disk, so logins persist.
 
 Notes belong to the repo, not to a review or an agent session. The next review in the same repo continues the note numbering.
 
@@ -163,7 +170,7 @@ Notes belong to the repo, not to a review or an agent session. The next review i
 
 ### 7.2 Freeze and frame (Hyper+A): overlay design "A · Bare"
 
-At keydown, these happen in parallel:
+In the native page, the image and context requests go directly to WKWebView before the overlay appears. The overlay covers its viewport. **Hyper+S** still captures the full display. On the display-capture path, these happen in parallel at keydown:
 
 - **Frame:** take the newest frame from the running `SCStream` for the display under the cursor. That's effectively instant. If no stream frame is available, fall back to `SCScreenshotManager`, which the spike measured at 52–74 ms warm.
 - **Page context**, only if the window under the cursor is the review Chrome: element at cursor, computed styles, URL, viewport, and so on (§8.2). This **must be read before the overlay appears**: once the overlay covers Chrome, the page loses `:hover`.
@@ -171,7 +178,7 @@ At keydown, these happen in parallel:
 Then the overlay appears:
 
 - It's a borderless window above everything on that display, showing the frozen frame. The rest is dimmed and the current crop stays lit.
-- The app's own windows are excluded from the `SCStream`, so the overlay never ends up in captures.
+- Display capture excludes ainotate’s own windows except for the visible native review page.
 - While framing, the page's animations are paused (§7.6) so that live element boxes match the frozen frame. On exit they're restored to their previous state. *(Builder's call.)*
 
 Framing keys:
@@ -183,7 +190,7 @@ Framing keys:
 | click | snap the crop to that element |
 | ↑ / ↓ | snap out to the parent element, or back in to the child (`DOM.getNodeForLocation` returns the innermost node, e.g. a `SPAN` inside an `H1`) |
 | 1 / 2 / 3 | Start a selection centred on the cursor at 320×200, 640×400 or 1024×640 pt. Drag its edges or corners to resize it. |
-| Space | the whole viewport (review Chrome) or the whole window (fallback) |
+| Space | the whole viewport (WebKit or review Chrome) or the whole window (fallback) |
 | Esc | cancel |
 
 After framing, the note box sits below the crop when space allows. For a display-sized selection it sits inside the outline so the handles stay accessible. Drag any edge or corner to resize. Click another element or drag a new area to replace the selection on the same frozen frame. These gestures keep the draft and return keyboard focus to the note. The note box shows the filename and line, plus the page URL when available. Its tooltip includes the full source path.
@@ -315,6 +322,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 
 - **Overlay:** design "A · Bare" (§7.2). The approved mockup is in `.superpowers/brainstorm/` (`freeze-overlay.html`), not committed.
 - **Notes window:** design "B" (`notes-list.html`). A normal window:
+  - The project selector opens notes from the inbox or a chosen project folder without starting a review. On first open it uses the active review, the last review, or the inbox, in that order.
   - **Tabs:** Open / To verify / Closed.
   - **Left:** list rows with a thumbnail, the first line of text, and the id with `file:line`.
   - **Right:** detail with before/after images side by side, an editable text field, the agent's summary, context chips, and **✓ Close** / **✗ Reopen…** (a comment sheet).
@@ -380,7 +388,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 
 ## 12. Permissions, signing, privacy
 
-- **Screen Recording:** required, granted to `ainotate.app`. No Accessibility permission is needed: hotkeys use Carbon, and element info comes from DevTools.
+- **Screen Recording:** required for display capture, including review Chrome, and granted to `ainotate.app`. WebKit page snapshots work without it. Hotkeys and element lookup need no Accessibility permission.
 - **Signing:** every build is signed with the `Apple Development` identity, so the permission survives rebuilds.
 - **Data:**
   - Screenshots can contain private data from logged-in pages. They stay in `.ainotate/`, which is excluded from git.
@@ -439,6 +447,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 - Starting from the repo, with `.ainotate/` excluded from git, plus the inbox.
 - On 2026-12-07, the user approved an optional project folder for menu-started reviews, the inbox as the default, and “Show Notes in Finder.” They requested resizable selections for the three size presets.
 - On 2026-12-07, the user approved moving the signed app to `/Applications/ainotate.app` so Thaw could show its menu item. The previous path links to the moved bundle for CLI calls, agent integrations and updates.
+- On 2026-12-08, the user approved delivering native Notes first, followed by an embedded WebKit window for local work. The isolated Chrome remains available for Chromium-specific reviews.
 - The Hyper hotkeys.
 - The replay frame strip plus the animation log.
 - No category fields.

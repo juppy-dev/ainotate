@@ -19,6 +19,7 @@ flowchart LR
       CAP["Capture engine<br/>SCStream ring + SCScreenshotManager"]
       OVL["Overlay A<br/>freeze → frame → note"]
       RCC["Review Chrome controller<br/>DevTools client, rAF gate,<br/>animation log, context queries"]
+      WK["Local page · WKWebView<br/>(opt-in for loopback URLs)"]
       STORE["Notes store"]
       WIN["Notes window B<br/>+ menu-bar dropdown"]
     end
@@ -38,6 +39,9 @@ flowchart LR
   OVL --> STORE
   RCC <-- "CDP over localhost WebSocket" --> CHR
   OVL <--> RCC
+  WK -- "viewport snapshot, element and source" --> OVL
+  WIN <-- "same window" --> WK
+  WK -- "Open in Chrome" --> RCC
   STORE --> FS
   WIN <--> STORE
   WIN -- "Show Notes in Finder" --> FS
@@ -51,13 +55,13 @@ sequenceDiagram
   participant A as Agent
   participant M as ainotate mcp
   participant P as ainotate app
-  participant C as Review Chrome
+  participant C as Review surface
 
   A->>U: "Open a review of localhost:4321?"
   U->>A: yes
   A->>M: start_review(url, project_dir)
   M->>P: socket: start review
-  P->>C: launch / attach, install rAF gate
+   P->>C: Open local WebKit if enabled; otherwise open review Chrome
   P-->>A: review open, wait for "done"
   loop Capturing
     U->>P: Hyper+A
@@ -70,7 +74,7 @@ sequenceDiagram
     U->>P: frame crop, resize edges or corners, type note, ↵
     P->>P: write .ainotate/notes/NNNN/
   end
-  U->>P: revise in notes window B
+  U->>P: Open Notes for a project or the inbox, even offline
   U->>A: "done"
   A->>M: list_notes
   loop each open note, capture order

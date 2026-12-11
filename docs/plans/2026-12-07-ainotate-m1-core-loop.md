@@ -16,6 +16,7 @@
 
 **Milestones.** This is Plan 1 of 4. Each later plan gets written after the previous one ships:
 - **Plan 2:** Notes window B and the verify loop: after-screenshots, ✓/✗, re-crop, delete, "Open notes ⌘L".
+  The [native review workspace plan](2026-12-08-native-review-workspace.md) records the approved delivery order and local WebKit direction.
 - **Plan 3:** Motion: `SCStream` ring buffer, instant freeze from the stream, Hyper+R replay strip / mp4 / animation log, Hyper+F rAF-gate pause, pausing during framing.
 - **Plan 4:** Context depth: React/Next source mapping, Hyper+P full page, viewport calibration for docked DevTools, emulation capture.
 
