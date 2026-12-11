@@ -128,11 +128,12 @@ UI technology: Rust with `objc2` bindings straight to AppKit and ScreenCaptureKi
 
 ## 6. Review lifecycle
 
-A review can start in three ways:
+A review can start in four ways:
 
 1. **From an agent:** it calls MCP `start_review(url, project_dir)`, usually after offering one line to the user (§10.3).
 2. **From the command line:** `ainotate review localhost:4321` at the repo root. The project is the current git root.
-3. **From the menu bar:** “Start review…” asks for the website address. “Save notes in” defaults to Inbox each time. “Choose Project Folder…” uses the selected folder or its enclosing Git root.
+3. **From the menu bar:** “Start Review” asks for the website address. “Save notes in” defaults to Inbox each time. “Choose Project Folder…” uses the selected folder or its enclosing Git root.
+4. **From the review window:** “New Window” (⌘N) shows the native window with an empty address field. A local address starts the review there regardless of the native-window setting; a hosted address or Open in Chrome starts it in Chrome. Notes go to the active review’s project, otherwise the inbox. An already open local page comes to the front instead.
 
 Starting a review:
 
@@ -328,7 +329,7 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
   - **Right:** detail with before/after images side by side, an editable text field, the agent's summary, context chips, and **✓ Close** / **✗ Reopen…** (a comment sheet).
   - **Also:** delete, and re-crop.
   - **Opens:** from the menu bar, or with ⌘L while the app is active.
-- **Menu-bar dropdown:** review status (URL and project), "Open notes ⌘L", "Pause animations", "End review", "Start review…", "Quit". The icon shows the number of open notes and a paused indicator.
+- **Menu-bar dropdown:** review status (URL and project), "Start Review", "New Window ⌘N", "Open Notes ⌘L", "Pause animations", "End Review", "Quit". The icon shows the number of open notes and a paused indicator.
 - **M1 Finder access.** “Show Notes in Finder” opens the active project’s notes folder. When idle, it opens the last review’s notes, or the inbox before the first review. The menu shows both capture shortcuts during a review.
 
 ## 10. Agent integration (MCP)

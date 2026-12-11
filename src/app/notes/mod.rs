@@ -352,7 +352,7 @@ impl NotesWindow {
         self.ivars().page.borrow().clone()
     }
 
-    pub(super) fn open_page(&self, url: &NSURL) {
+    fn ensure_page(&self) -> Retained<LocalPage> {
         let f = self.ivars();
         let content = f.window.contentView().unwrap();
         let page = f
@@ -364,8 +364,21 @@ impl NotesWindow {
                 page
             })
             .clone();
-        page.load(url);
         f.back.setHidden(false);
+        page
+    }
+
+    pub(super) fn open_page(&self, url: &NSURL) {
+        self.ensure_page().load(url);
+        self.display_page();
+    }
+
+    /// Shows the review page, asking for an address when no review has opened one in it yet.
+    pub(super) fn show_review_page(&self, attached: bool) {
+        let page = self.ensure_page();
+        if !attached {
+            page.prompt();
+        }
         self.display_page();
     }
 

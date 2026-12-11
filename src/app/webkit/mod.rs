@@ -2,7 +2,7 @@ mod snapshot;
 
 use super::{
     App,
-    browser::{is_loopback, is_web_url},
+    browser::{Surface, is_loopback, is_web_url},
     with_app,
 };
 use crate::{cli::normalize_url, geom::Rect};
@@ -144,6 +144,10 @@ define_class!(
         #[unsafe(method(openInChrome:))]
         fn chrome(&self, _: &AnyObject) {
             let f = self.ivars();
+            if !attached() {
+                self.start_review(&f.address.stringValue().to_string(), Surface::Chrome);
+                return;
+            }
             let url = if f.annotate.isEnabled() {
                 unsafe { f.web.URL() }.and_then(|u| u.absoluteString()).map(|s| s.to_string())
             } else { None };
@@ -154,6 +158,12 @@ define_class!(
         }
     }
 );
+
+fn attached() -> bool {
+    let mut attached = false;
+    with_app(|app| attached = app.page_attached());
+    attached
+}
 
 impl LocalPage {
     pub fn new(mtm: MainThreadMarker, bounds: NSRect) -> Retained<Self> {
@@ -184,6 +194,7 @@ impl LocalPage {
             cell.setSendsActionOnEndEditing(false);
         }
         address.setAccessibilityLabel(Some(ns_string!("Website address")));
+        address.setPlaceholderString(Some(ns_string!("localhost:4321")));
         let status = NSTextField::wrappingLabelWithString(ns_string!("Loading local page…"), mtm);
         status.setAlignment(NSTextAlignment::Center);
         status.setFrame(NSRect::new(
@@ -268,12 +279,49 @@ impl LocalPage {
         }
     }
 
-    fn open_address(&self, address: &str) {
+    fn web_url(&self, address: &str) -> Option<(String, Retained<NSURL>)> {
         let address = normalize_url(address.trim());
-        let Some(url) =
-            NSURL::URLWithString(&NSString::from_str(&address)).filter(|u| is_web_url(u))
-        else {
+        let url = NSURL::URLWithString(&NSString::from_str(&address)).filter(|u| is_web_url(u));
+        if url.is_none() {
             self.show_status(Some("Enter an HTTP or HTTPS website address."));
+        }
+        Some((address, url?))
+    }
+
+    fn start_review(&self, address: &str, surface: Surface) {
+        let Some((address, url)) = self.web_url(address) else {
+            return;
+        };
+        self.remember(&url);
+        self.show_status(Some("Starting review…"));
+        with_app(|app| app.start_from_window(address, surface));
+    }
+
+    pub fn prompt(&self) {
+        let f = self.ivars();
+        f.address.setStringValue(ns_string!(""));
+        f.destination.replace(String::new());
+        self.ask_for_address();
+    }
+
+    pub fn ask_for_address(&self) {
+        self.show_status(Some(
+            "Enter a local address, such as localhost:4321, to review it here.",
+        ));
+    }
+
+    pub fn opened_in_chrome(&self) {
+        self.show_status(Some(
+            "Opened in review Chrome. Enter a local address to review it here.",
+        ));
+    }
+
+    fn open_address(&self, address: &str) {
+        if !attached() {
+            self.start_review(address, Surface::Native);
+            return;
+        }
+        let Some((_, url)) = self.web_url(address) else {
             return;
         };
         if is_loopback(&url) {

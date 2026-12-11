@@ -20,7 +20,7 @@ use crate::{
     store::note::Status,
 };
 use anyhow::Context;
-use browser::ReviewBrowser;
+use browser::{ReviewBrowser, Surface};
 use chrome_control::ChromeControl;
 use dispatch2::DispatchQueue;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState, hotkey::Code};
@@ -162,6 +162,7 @@ pub struct App {
     mtm: MainThreadMarker,
     runtime: Handle,
     manager: Arc<Manager>,
+    browser: ReviewBrowser,
     chrome: ChromeControl,
     status: status_item::StatusItem,
     notes: OnceCell<Retained<notes::NotesWindow>>,
@@ -196,6 +197,47 @@ impl App {
     }
     fn open_notes(&self) {
         self.workspace().open(self);
+    }
+    fn new_window(&self) {
+        self.workspace().show_review_page(self.page_attached());
+    }
+    /// The native page belongs to the active review only after a review opens a URL in it.
+    fn page_attached(&self) -> bool {
+        self.browser.has_local_page()
+    }
+    fn start_from_window(&self, url: String, surface: Surface) {
+        // An address entered in the window joins the running review, so notes keep its project.
+        let project = self
+            .manager
+            .active()
+            .filter(|review| !review.inbox)
+            .map(|review| review.project_root);
+        let manager = self.manager.clone();
+        let browser = self.browser.clone();
+        self.runtime.spawn(async move {
+            browser.choose_once(Some(surface));
+            let result = manager.start(&url, project, Origin::Menu).await;
+            browser.choose_once(None);
+            on_main(move |app| {
+                let page = app.notes.get().and_then(|window| window.page());
+                match result {
+                    Err(error) => {
+                        if let Some(page) = page {
+                            page.ask_for_address();
+                        }
+                        if error.code != ErrorCode::Declined {
+                            alerts::message(app.mtm, "Couldn’t start review", &error.message);
+                        }
+                    }
+                    Ok(_) if !app.page_attached() => {
+                        if let Some(page) = page {
+                            page.opened_in_chrome();
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            });
+        });
     }
     fn workspace(&self) -> &notes::NotesWindow {
         self.notes.get_or_init(|| notes::NotesWindow::new(self.mtm))
@@ -469,6 +511,7 @@ pub fn run_app() -> ! {
     let paths = Paths::from_env();
     let chrome = ChromeControl::new(paths.chrome_profile);
     let browser = ReviewBrowser::new(chrome.clone());
+    let app_browser = browser.clone();
     let is_closed = browser.closed_check();
     let ui = AppUi {
         browser: browser.clone(),
@@ -488,6 +531,7 @@ pub fn run_app() -> ! {
         mtm,
         runtime: runtime.handle().clone(),
         manager: manager.clone(),
+        browser: app_browser,
         chrome,
         status: status_item::StatusItem::new(mtm, &paths.inbox),
         notes: OnceCell::new(),

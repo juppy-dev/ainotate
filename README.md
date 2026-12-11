@@ -32,6 +32,8 @@ For a local dev server, turn on **◎ → Use Native Window for Local Reviews**.
 
 To start from the menu bar, open **◎ → Start Review** and enter the website address. Leave **Save notes in** set to **Inbox**, or pick **Choose Project Folder…**. During a review, **◎** shows the open-note count and capture shortcuts.
 
+To open the native window yourself, choose **◎ → New Window**, or press **⌘N** while ainotate is active. Enter a local address to start a review there, even with the setting off. Notes go to the running review’s project, or to the inbox when no review is open. A hosted address, or **Open in Chrome**, starts the review in Chrome instead. When a local page is already open, New Window brings it to the front.
+
 **Hyper** means **Control + Option + Shift + Command**. Both shortcuts are active during a review.
 
 | Shortcut or gesture | Action |

@@ -5,7 +5,7 @@ use objc2_foundation::{NSString, NSURL, NSUserDefaults, ns_string};
 use std::{
     net::IpAddr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -48,10 +48,18 @@ pub(super) fn set_native_local_reviews(enabled: bool) {
         .setBool_forKey(enabled, ns_string!("nativeLocalReviews"));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Surface {
+    Native,
+    Chrome,
+}
+
 #[derive(Clone)]
 pub(super) struct ReviewBrowser {
     chrome: ChromeControl,
     local: Arc<AtomicBool>,
+    // A start from the review window names its browser, overriding the local-review setting once.
+    choice: Arc<Mutex<Option<Surface>>>,
 }
 
 impl ReviewBrowser {
@@ -59,7 +67,12 @@ impl ReviewBrowser {
         Self {
             chrome,
             local: Arc::default(),
+            choice: Arc::default(),
         }
+    }
+
+    pub fn choose_once(&self, surface: Option<Surface>) {
+        *self.choice.lock().unwrap() = surface;
     }
 
     pub fn closed_check(&self) -> impl Fn() -> bool + Clone + Send + Sync + 'static + use<> {
@@ -79,9 +92,11 @@ impl BrowserControl for ReviewBrowser {
     }
 
     async fn open_tab(&self, url: &str) -> Result<(), String> {
-        let local_url = (self.has_local_page() || native_local_reviews())
-            .then(|| loopback_url(url))
-            .flatten();
+        let native = match self.choice.lock().unwrap().take() {
+            Some(surface) => surface == Surface::Native,
+            None => self.has_local_page() || native_local_reviews(),
+        };
+        let local_url = native.then(|| loopback_url(url)).flatten();
         let Some(address) = local_url else {
             return self.open_in_chrome(url).await;
         };

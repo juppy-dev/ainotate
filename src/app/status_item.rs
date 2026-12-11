@@ -40,6 +40,8 @@ define_class!(
         }
         #[unsafe(method(openNotes:))]
         fn open_notes(&self, _: &AnyObject) { with_app(|app| app.open_notes()); }
+        #[unsafe(method(newWindow:))]
+        fn new_window(&self, _: &AnyObject) { with_app(|app| app.new_window()); }
         #[unsafe(method(toggleLocalWindow:))]
         fn toggle_local_window(&self, item: &NSMenuItem) {
             let enabled = !browser::native_local_reviews();
@@ -93,6 +95,12 @@ impl StatusItem {
                 empty,
             );
             start.setTarget(Some(&actions));
+            let window = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("New Window"),
+                Some(sel!(newWindow:)),
+                ns_string!("n"),
+            );
+            window.setTarget(Some(&actions));
             let native = menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Use Native Window for Local Reviews"),
                 Some(sel!(toggleLocalWindow:)),
@@ -202,6 +210,13 @@ fn set_application_menu(mtm: MainThreadMarker, app: &NSApplication, actions: &Me
             Some(sel!(terminate:)),
             ns_string!("q"),
         );
+        let file = submenu(ns_string!("File"));
+        let new_window = file.addItemWithTitle_action_keyEquivalent(
+            ns_string!("New Window"),
+            Some(sel!(newWindow:)),
+            ns_string!("n"),
+        );
+        new_window.setTarget(Some(actions));
         let edit = submenu(ns_string!("Edit"));
         for (title, action, key) in [
             (ns_string!("Undo"), sel!(undo:), ns_string!("z")),
