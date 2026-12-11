@@ -398,3 +398,35 @@ fn linked_worktree_has_its_own_store_and_uses_common_git_exclude() {
         1
     );
 }
+
+#[test]
+fn delete_hands_open_notes_to_trash_and_keeps_ids_unused() {
+    let dir = tempfile::tempdir().unwrap();
+    let trash = tempfile::tempdir().unwrap();
+    let store = NoteStore::open(dir.path()).unwrap();
+    for text in ["one", "two", "three"] {
+        store.create(fake_new_note(text)).unwrap();
+    }
+    store.resolve(2, "Fixed").unwrap();
+    store.reopen(2, "Still broken").unwrap();
+    store.resolve(3, "Fixed").unwrap();
+    let to_trash = |path: &Path| fs::rename(path, trash.path().join(path.file_name().unwrap()));
+
+    store.delete(1, to_trash).unwrap();
+    store.delete(2, to_trash).unwrap();
+    assert!(trash.path().join("0001/crop.png").is_file());
+    assert!(trash.path().join("0002/note.md").is_file());
+    assert!(matches!(store.get(1), Err(StoreError::NotFound(1))));
+    assert!(matches!(
+        store.delete(3, to_trash),
+        Err(StoreError::InvalidTransition {
+            id: 3,
+            from: Status::Resolved
+        })
+    ));
+    assert!(matches!(
+        store.delete(9, to_trash),
+        Err(StoreError::NotFound(9))
+    ));
+    assert_eq!(store.create(fake_new_note("four")).unwrap(), 4);
+}

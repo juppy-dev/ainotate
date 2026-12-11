@@ -13,8 +13,8 @@ use objc2::{
 };
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSArray, NSIndexSet, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
-    NSString, NSURL, ns_string,
+    NSArray, NSFileManager, NSIndexSet, NSNotification, NSObject, NSObjectProtocol, NSPoint,
+    NSRect, NSSize, NSString, NSURL, ns_string,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -42,6 +42,14 @@ fn tab(status: &Status) -> isize {
         Status::Resolved => 1,
         Status::Closed => 2,
     }
+}
+
+fn move_to_trash(path: &Path) -> std::io::Result<()> {
+    let url = NSURL::from_directory_path(path)
+        .ok_or_else(|| std::io::Error::other(format!("Invalid note folder {}", path.display())))?;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| std::io::Error::other(error.localizedDescription().to_string()))
 }
 
 fn project_name(path: &Path) -> String {
@@ -138,6 +146,14 @@ define_class!(
             if let Some(text) = detail::input(self.mtm(), "Edit note", "Save", &note.text, false)
                 && text != note.text {
                 self.write(store, move |s| s.edit_text(note.front.id, &note.text, &text));
+            }
+        }
+        #[unsafe(method(deleteNote:))]
+        fn delete_note(&self, _: &AnyObject) {
+            let Some((store, note)) = self.action_note() else { return };
+            let id = note.front.id;
+            if detail::confirm_delete(self.mtm(), id) {
+                self.write(store, move |s| s.delete(id, move_to_trash));
             }
         }
         #[unsafe(method(closeNote:))]

@@ -299,6 +299,23 @@ impl NoteStore {
         self.finish_pending_close()
     }
 
+    /// Hands an open or reopened note's folder to `trash`, which must move it out of the store.
+    pub fn delete(
+        &self,
+        id: u32,
+        trash: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let (note, files) = self.read(id)?;
+        if !matches!(note.front.status, Status::Open | Status::Reopened) {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        Ok(trash(&files.dir)?)
+    }
+
     fn finish_pending_close(&self) -> Result<(), StoreError> {
         let marker = self.storage.join(".closing");
         let bytes = match fs::read(&marker) {

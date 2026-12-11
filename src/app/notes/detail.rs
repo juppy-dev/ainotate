@@ -271,7 +271,10 @@ pub(super) fn actions(owner: &NotesWindow, status: Option<&Status>) {
     let f = owner.ivars();
     let bar = &f.actions;
     let controls: &[(&str, Sel)] = match status {
-        Some(Status::Open | Status::Reopened) => &[("Edit Note…", sel!(editNote:))],
+        Some(Status::Open | Status::Reopened) => &[
+            ("Edit Note…", sel!(editNote:)),
+            ("Delete…", sel!(deleteNote:)),
+        ],
         Some(Status::Resolved) => &[
             ("Close Note", sel!(closeNote:)),
             ("Reopen…", sel!(reopenNote:)),
@@ -309,6 +312,21 @@ pub(super) fn actions(owner: &NotesWindow, status: Option<&Status>) {
         x += control.frame().size.width + 8.;
         bar.addSubview(&control);
     }
+}
+
+pub(super) fn confirm_delete(mtm: MainThreadMarker, id: u32) -> bool {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&format!(
+        "Move note {id} to the Trash?"
+    )));
+    alert.setInformativeText(ns_string!(
+        "Its text and screenshots move to the Trash. Agents won’t see this note again."
+    ));
+    alert
+        .addButtonWithTitle(ns_string!("Move to Trash"))
+        .setHasDestructiveAction(true);
+    alert.addButtonWithTitle(ns_string!("Cancel"));
+    alert.runModal() == NSAlertFirstButtonReturn
 }
 
 pub(super) fn input(

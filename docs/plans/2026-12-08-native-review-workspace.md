@@ -38,6 +38,19 @@ The samples use `ps` RSS and include only WebKit helpers attributed to the host.
 
 The signed 6,220 KiB bundle was installed and relaunched from `/Applications/ainotate.app`. With the dev server stopped, the installed app answered IPC and its MCP client returned the original WebKit crop. The default Rust suite passed 102 tests; nine opt-in tests were skipped. Formatting and Clippy passed.
 
-## Remaining M2 work
+## 3. Finish the verify loop
 
-The [original milestone](2026-12-07-ainotate-m1-core-loop.md) also covers automatically taking an after-image, re-cropping from the saved viewport, and deleting a note. Those operations have their own acceptance checks. The Notes reader can display an existing after-image independently of automatic capture.
+The [original milestone](2026-12-07-ainotate-m1-core-loop.md) also covers deleting a note, automatically taking an after-image, and re-cropping from the saved viewport. They ship in that order, each with its own commit.
+
+**Delete.** The Open view gains **Delete…** for open and reopened notes. After confirmation, the note folder moves to the macOS Trash, so it stays recoverable. Note ids are never reused. `NoteStore::delete(id, trash)` checks the status under the store lock and takes the move as a closure, which keeps AppKit out of the store and lets tests use a plain rename.
+
+**After-image.** `resolve_note` still returns within a few seconds:
+
+1. Resolve the note first. The after-image never blocks or undoes the resolution.
+2. Only the active review’s project gets an after-image. The page must show the note’s URL, ignoring the fragment.
+3. In the page, wait for the document to load and for 500 ms without new resource timing entries, capped at 5 s. Find the element by its saved selector, then by its Astro source location.
+4. Capture the saved crop shifted by the element’s movement, at the crop’s saved size. Chrome uses a clipped `Page.captureScreenshot` beyond the viewport. WebKit snapshots the visible rect, scrolling the element into view first only when needed and restoring the scroll afterward.
+5. Save `after.png`. Otherwise record the reason as `after_skipped` in the frontmatter, which Notes and the agent reply both show. Notes without a saved element are skipped with a reason.
+6. `get_note` adds `after.png` as its third image when present.
+
+**Re-crop.** Open and reopened notes gain **Re-crop…**. A sheet shows `viewport.png` with the current selection. Drag a new rectangle, or drag its edges and corners, then save. `crop.png` and `context.png` are regenerated from `viewport.png`, and `crop` is updated in viewport units. Note text, target, and source stay the same.
