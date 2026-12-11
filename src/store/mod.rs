@@ -261,6 +261,28 @@ impl NoteStore {
         Ok(replace_private(&files.note, note.render().as_bytes())?)
     }
 
+    /// Replaces an open note's selection and the images cut from its saved viewport.
+    pub fn recrop(
+        &self,
+        id: u32,
+        crop: Rect,
+        crop_png: &[u8],
+        context_png: &[u8],
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let (mut note, files) = self.read(id)?;
+        if !matches!(note.front.status, Status::Open | Status::Reopened) {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        replace_private(&files.crop, crop_png)?;
+        replace_private(&files.context, context_png)?;
+        note.front.crop = crop;
+        Ok(replace_private(&files.note, note.render().as_bytes())?)
+    }
+
     pub fn edit_text(&self, id: u32, original: &str, text: &str) -> Result<(), StoreError> {
         let _lock = self.lock()?;
         let (mut note, files) = self.read(id)?;

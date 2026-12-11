@@ -8,5 +8,6 @@ pub mod install;
 pub mod ipc;
 pub mod mcp;
 pub mod paths;
+pub mod recrop;
 pub mod review;
 pub mod store;

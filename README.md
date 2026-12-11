@@ -54,7 +54,7 @@ Open **◎ → Open Notes** to review saved feedback. While ainotate is active, 
 
 | View | What you can do |
 | --- | --- |
-| Open | Select a thumbnail, inspect the selection or its context, and edit the comment. **Delete…** moves a note to the Trash. Reopened notes include the reviewer’s follow-up. |
+| Open | Select a thumbnail, inspect the selection or its context, and edit the comment. **Re-crop…** picks a new area from the saved screenshot. **Delete…** moves a note to the Trash. Reopened notes include the reviewer’s follow-up. |
 | To verify | Read the agent’s fix. Compare images when an after-image is available. ainotate takes one when the agent resolves a note during that project’s review, or says why it couldn’t. Choose **Close Note** to archive the fix or **Reopen…** to send a follow-up to the agent. |
 | Closed | Read archived notes, including their feedback and screenshots. |
 
@@ -73,7 +73,7 @@ The MCP tools are `start_review`, `list_notes`, `get_note`, and `resolve_note`. 
 
 ## Current scope
 
-WebKit and the isolated review Chrome supply element context and Astro source locations when the page provides them. Other apps and unrecognized geometry produce pixels-only notes. The [workspace verification](docs/plans/2026-12-08-native-review-workspace.md#2-bring-the-local-page-into-the-window) covers live reload, hover capture, and why WebKit is opt-in. Automatic after-screenshots, re-cropping, deletion, motion replay, full-page capture, and React/Next source mapping are still planned.
+WebKit and the isolated review Chrome supply element context and Astro source locations when the page provides them. Other apps and unrecognized geometry produce pixels-only notes. The [workspace verification](docs/plans/2026-12-08-native-review-workspace.md#2-bring-the-local-page-into-the-window) covers live reload, hover capture, and why WebKit is opt-in. Motion replay, full-page capture, and React/Next source mapping are still planned.
 
 ## Measured
 

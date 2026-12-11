@@ -96,11 +96,30 @@ pub fn prepare(viewport: &RgbaImage, crop_px: PixelRect) -> PreparedImages {
     prepare_selection(viewport, &crop(viewport, rect), Some(rect))
 }
 
+/// Rebuilds `crop.png` and `context.png` for a new selection inside a saved viewport.
+pub fn recrop_images(viewport: &RgbaImage, crop_px: PixelRect) -> (Vec<u8>, Vec<u8>) {
+    let rect = clamped_crop(crop_px, viewport.dimensions());
+    selection_images(viewport, &crop(viewport, rect), Some(rect))
+}
+
 pub(crate) fn prepare_selection(
     viewport: &RgbaImage,
     selection: &RgbaImage,
     visible: Option<PixelRect>,
 ) -> PreparedImages {
+    let (crop_png, context_png) = selection_images(viewport, selection, visible);
+    PreparedImages {
+        crop_png,
+        context_png,
+        viewport_png: encode_png(viewport),
+    }
+}
+
+fn selection_images(
+    viewport: &RgbaImage,
+    selection: &RgbaImage,
+    visible: Option<PixelRect>,
+) -> (Vec<u8>, Vec<u8>) {
     let cropped = fit_long_edge(selection, MAX_AGENT_EDGE);
     let mut context = fit_long_edge(viewport, MAX_AGENT_EDGE);
 
@@ -123,9 +142,5 @@ pub(crate) fn prepare_selection(
         );
     }
 
-    PreparedImages {
-        crop_png: encode_png(&cropped),
-        context_png: encode_png(&context),
-        viewport_png: encode_png(viewport),
-    }
+    (encode_png(&cropped), encode_png(&context))
 }

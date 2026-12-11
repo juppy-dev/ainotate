@@ -11,15 +11,15 @@ use std::{
     rc::Rc,
 };
 
-pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+pub(in crate::app) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
-pub(super) fn color(r: u8, g: u8, b: u8, a: f64) -> Retained<NSColor> {
+pub(in crate::app) fn color(r: u8, g: u8, b: u8, a: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r as f64 / 255., g as f64 / 255., b as f64 / 255., a)
 }
 
-pub(super) fn rounded(r: NSRect, radius: f64) -> Retained<NSBezierPath> {
+pub(in crate::app) fn rounded(r: NSRect, radius: f64) -> Retained<NSBezierPath> {
     NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius)
 }
 
@@ -204,7 +204,7 @@ define_class!(
     }
 );
 
-fn resize_cursor(handle: ResizeHandle) -> Retained<NSCursor> {
+pub(in crate::app) fn resize_cursor(handle: ResizeHandle) -> Retained<NSCursor> {
     use NSCursorFrameResizePosition as Position;
     let position = match handle {
         ResizeHandle::TopLeft => Position::TopLeft,

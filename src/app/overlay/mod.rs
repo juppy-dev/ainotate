@@ -1,6 +1,6 @@
 pub mod geometry;
 mod note_box;
-mod view;
+pub(in crate::app) mod view;
 
 use super::{
     App, alerts,

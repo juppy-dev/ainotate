@@ -282,6 +282,7 @@ pub(super) fn actions(owner: &NotesWindow, status: Option<&Status>) {
     let controls: &[(&str, Sel)] = match status {
         Some(Status::Open | Status::Reopened) => &[
             ("Edit Note…", sel!(editNote:)),
+            ("Re-crop…", sel!(recropNote:)),
             ("Delete…", sel!(deleteNote:)),
         ],
         Some(Status::Resolved) => &[

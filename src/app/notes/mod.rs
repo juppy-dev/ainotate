@@ -1,9 +1,14 @@
 mod detail;
+mod recrop;
 
 use super::{App, alerts, on_main, webkit::LocalPage, with_app};
-use crate::store::{
-    NoteFiles, NoteStore, StoreError,
-    note::{Note, Status},
+use crate::{
+    imaging::recrop_images,
+    recrop::{pixels_per_unit, to_pixels, to_units},
+    store::{
+        NoteFiles, NoteStore, StoreError,
+        note::{Note, Status},
+    },
 };
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -146,6 +151,39 @@ define_class!(
             if let Some(text) = detail::input(self.mtm(), "Edit note", "Save", &note.text, false)
                 && text != note.text {
                 self.write(store, move |s| s.edit_text(note.front.id, &note.text, &text));
+            }
+        }
+        #[unsafe(method(recropNote:))]
+        fn recrop_note(&self, _: &AnyObject) {
+            let (Some((store, note)), Some(files)) = (self.action_note(), self.action_files()) else {
+                return;
+            };
+            let mtm = self.mtm();
+            let sizes = image::image_dimensions(&files.viewport)
+                .and_then(|viewport| Ok((viewport, image::image_dimensions(&files.crop)?)));
+            let path = NSString::from_str(&files.viewport.to_string_lossy());
+            let (Ok((size, crop_size)), Some(picture)) =
+                (sizes, NSImage::initWithContentsOfFile(mtm.alloc(), &path))
+            else {
+                alerts::message(mtm, "Couldn’t re-crop note", "Its saved screenshot can’t be read.");
+                return;
+            };
+            // Only page notes record their scale. Elsewhere this display's scale only places the
+            // starting outline and the saved crop's points; the new images come from pixels.
+            let scale = pixels_per_unit(note.front.viewport.as_ref(), note.front.crop, crop_size)
+                .unwrap_or_else(|| NSScreen::mainScreen(mtm).map_or(1., |s| s.backingScaleFactor()));
+            let id = note.front.id;
+            let current = to_pixels(note.front.crop, scale, size);
+            if let Some(px) = recrop::ask(mtm, id, picture, size, current)
+                && px != current
+            {
+                self.write(store, move |s| {
+                    let viewport = image::open(&files.viewport)
+                        .map_err(std::io::Error::other)?
+                        .to_rgba8();
+                    let (crop_png, context_png) = recrop_images(&viewport, px);
+                    s.recrop(id, to_units(px, scale), &crop_png, &context_png)
+                });
             }
         }
         #[unsafe(method(deleteNote:))]
@@ -625,6 +663,11 @@ impl NotesWindow {
         let f = self.ivars();
         let id = self.selected_index()?;
         Some((f.store.borrow().clone()?, f.entries.borrow()[id].0.clone()))
+    }
+
+    fn action_files(&self) -> Option<NoteFiles> {
+        let id = self.selected_index()?;
+        Some(self.ivars().entries.borrow()[id].1.clone())
     }
 
     fn write(

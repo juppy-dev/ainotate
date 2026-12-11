@@ -5,7 +5,7 @@ pub const PRESETS_PT: [(f64, f64); 3] = [(320., 200.), (640., 400.), (1024., 640
 pub const NOTE_GAP_PT: f64 = 8.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ResizeHandle {
+pub(in crate::app) enum ResizeHandle {
     TopLeft,
     Top,
     TopRight,
@@ -17,7 +17,7 @@ pub(super) enum ResizeHandle {
 }
 
 impl ResizeHandle {
-    pub(super) const ALL: [Self; 8] = [
+    pub(in crate::app) const ALL: [Self; 8] = [
         Self::TopLeft,
         Self::Top,
         Self::TopRight,
@@ -41,7 +41,7 @@ impl ResizeHandle {
         }
     }
 
-    pub(super) fn center(self, r: Rect) -> (f64, f64) {
+    pub(in crate::app) fn center(self, r: Rect) -> (f64, f64) {
         let (x, y) = self.axes();
         (
             r.x + f64::from(x + 1) * r.width / 2.,
@@ -49,7 +49,7 @@ impl ResizeHandle {
         )
     }
 
-    pub(super) fn hit_rect(self, r: Rect) -> Rect {
+    pub(in crate::app) fn hit_rect(self, r: Rect) -> Rect {
         fn span(start: f64, length: f64, direction: i8) -> (f64, f64) {
             const REACH: f64 = 8.;
             let inset = REACH.min(length / 3.);
@@ -70,13 +70,13 @@ impl ResizeHandle {
         }
     }
 
-    pub(super) fn at(crop: Rect, pointer: (f64, f64)) -> Option<Self> {
+    pub(in crate::app) fn at(crop: Rect, pointer: (f64, f64)) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|h| h.hit_rect(crop).contains(pointer))
     }
 
-    pub(super) fn resize(self, crop: Rect, delta: (f64, f64), bounds: Rect) -> Rect {
+    pub(in crate::app) fn resize(self, crop: Rect, delta: (f64, f64), bounds: Rect) -> Rect {
         fn axis(
             start: f64,
             length: f64,

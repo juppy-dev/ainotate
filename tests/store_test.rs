@@ -463,3 +463,30 @@ fn after_images_replace_skip_reasons_and_stale_images() {
     assert_eq!(fs::read(files.after.unwrap()).unwrap(), [4]);
     assert_eq!(note.front.after_skipped, None);
 }
+
+#[test]
+fn recrop_replaces_open_note_images_and_crop() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = NoteStore::open(dir.path()).unwrap();
+    store.create(fake_new_note("one")).unwrap();
+    let crop = Rect {
+        x: 1.,
+        y: 2.,
+        width: 3.,
+        height: 4.,
+    };
+    store.recrop(1, crop, &[1], &[2]).unwrap();
+    let (note, files) = store.get(1).unwrap();
+    assert_eq!(note.front.crop, crop);
+    assert_eq!(note.text, "one");
+    assert_eq!(fs::read(files.crop).unwrap(), [1]);
+    assert_eq!(fs::read(files.context).unwrap(), [2]);
+    store.resolve(1, "Fixed").unwrap();
+    assert!(matches!(
+        store.recrop(1, crop, &[1], &[2]),
+        Err(StoreError::InvalidTransition {
+            id: 1,
+            from: Status::Resolved
+        })
+    ));
+}
