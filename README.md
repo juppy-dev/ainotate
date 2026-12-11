@@ -55,7 +55,7 @@ Open **◎ → Open Notes** to review saved feedback. While ainotate is active, 
 | View | What you can do |
 | --- | --- |
 | Open | Select a thumbnail, inspect the selection or its context, and edit the comment. **Delete…** moves a note to the Trash. Reopened notes include the reviewer’s follow-up. |
-| To verify | Read the agent’s fix. Compare images when an after-image is available. Choose **Close Note** to archive the fix or **Reopen…** to send a follow-up to the agent. |
+| To verify | Read the agent’s fix. Compare images when an after-image is available. ainotate takes one when the agent resolves a note during that project’s review, or says why it couldn’t. Choose **Close Note** to archive the fix or **Reopen…** to send a follow-up to the agent. |
 | Closed | Read archived notes, including their feedback and screenshots. |
 
 **◎ → Show Notes in Finder** opens the active review’s notes folder. After a review ends, it opens the last review’s folder, including after an app restart. Before the first review it opens the inbox.

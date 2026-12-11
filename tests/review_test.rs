@@ -2,10 +2,10 @@ use ainotate::{
     geom::Rect,
     imaging::{PreparedImages, encode_png},
     ipc::{ErrorCode, Handler, IpcError, Origin, Reply, Request},
-    review::{ActiveReviewInfo, BrowserControl, ReviewManager, Ui},
+    review::{ActiveReviewInfo, AfterRequest, BrowserControl, ReviewManager, Ui},
     store::{
         NewNote, NoteMeta,
-        note::{Kind, Status},
+        note::{Kind, Source, Status, Target},
     },
 };
 use image::RgbaImage;
@@ -21,11 +21,15 @@ use std::{
 };
 use tokio::{sync::Notify, time::timeout};
 
+type AfterResult = Result<Vec<u8>, String>;
+
 #[derive(Default, Clone)]
 struct Browser {
     calls: Arc<Mutex<Vec<String>>>,
     fail: Arc<AtomicBool>,
     launch_gate: Option<Arc<Gate>>,
+    after: Arc<Mutex<Option<AfterResult>>>,
+    after_requests: Arc<Mutex<Vec<AfterRequest>>>,
 }
 
 impl BrowserControl for Browser {
@@ -47,6 +51,14 @@ impl BrowserControl for Browser {
     }
     fn disconnect(&self) {
         self.calls.lock().unwrap().push("disconnect".into());
+    }
+    async fn after_image(&self, request: AfterRequest) -> AfterResult {
+        self.after_requests.lock().unwrap().push(request);
+        self.after
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Err("No after-image configured.".into()))
     }
 }
 
@@ -572,7 +584,8 @@ async fn notes_api_works_without_active_review() {
         .await
         .unwrap();
     assert!(
-        matches!(resolved, Reply::Resolved(ref result) if result.status == Status::Resolved && !result.after_shot)
+        matches!(resolved, Reply::Resolved(ref result) if result.status == Status::Resolved && !result.after_shot
+            && result.after_skipped.as_deref() == Some("No review of this project is open."))
     );
     assert_eq!(ui.note_updates.load(Ordering::SeqCst), 1);
     let invalid_transition = manager
@@ -679,4 +692,142 @@ async fn configured_inbox_remains_separate_inside_a_git_checkout() {
         manager.store_for(temp.path()).unwrap().root(),
         temp.path().canonicalize().unwrap()
     );
+}
+
+fn create_targeted_note(store: &ainotate::store::NoteStore) -> u32 {
+    let png = encode_png(&RgbaImage::new(1, 1));
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    store
+        .create(NewNote {
+            text: "Tighten the button.".into(),
+            kind: Kind::Annotate,
+            meta: NoteMeta {
+                url: Some("http://localhost:4321/about#team".into()),
+                app: None,
+                viewport: None,
+                color_scheme: None,
+                reduced_motion: None,
+                crop: rect(10., 20., 200., 80.),
+                target: Some(Target {
+                    selector: "#cta".into(),
+                    tag: "button".into(),
+                    text: "Start".into(),
+                    bbox: rect(30., 40., 100., 30.),
+                    hover: false,
+                    styles: Default::default(),
+                }),
+                source: Some(Source {
+                    file: "src/components/Hero.astro".into(),
+                    line: Some(42),
+                    column: Some(5),
+                    component: Some("Hero".into()),
+                }),
+            },
+            images: PreparedImages {
+                crop_png: png.clone(),
+                context_png: png.clone(),
+                viewport_png: png,
+            },
+        })
+        .unwrap()
+}
+
+async fn resolve(manager: &ReviewManager<Browser, Interface>, root: &Path, id: u32) -> Reply {
+    manager
+        .handle(Request::ResolveNote {
+            project_dir: root.to_owned(),
+            id,
+            summary: "Tightened it.".into(),
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn resolving_in_the_active_review_saves_an_after_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, browser, _) = setup(dir.path());
+    manager
+        .start("localhost:4321", None, Origin::Menu)
+        .await
+        .unwrap();
+    let store = manager.active_store().unwrap();
+    let id = create_targeted_note(&store);
+    *browser.after.lock().unwrap() = Some(Ok(vec![7, 8, 9]));
+
+    let reply = resolve(&manager, store.root(), id).await;
+    assert!(matches!(reply, Reply::Resolved(ref r) if r.after_shot && r.after_skipped.is_none()));
+    let request = browser.after_requests.lock().unwrap()[0].clone();
+    assert_eq!(request.url, "http://localhost:4321/about#team");
+    assert_eq!(request.selector, "#cta");
+    assert_eq!(
+        request.target_box,
+        Rect {
+            x: 30.,
+            y: 40.,
+            width: 100.,
+            height: 30.
+        }
+    );
+    assert_eq!(
+        request.crop,
+        Rect {
+            x: 10.,
+            y: 20.,
+            width: 200.,
+            height: 80.
+        }
+    );
+    assert_eq!(
+        request.source_file.as_deref(),
+        Some(
+            store
+                .root()
+                .join("src/components/Hero.astro")
+                .to_str()
+                .unwrap()
+        )
+    );
+    assert_eq!(request.source_loc.as_deref(), Some("42:5"));
+    let (note, files) = store.get(id).unwrap();
+    assert_eq!(note.front.status, Status::Resolved);
+    assert_eq!(fs::read(files.after.unwrap()).unwrap(), [7, 8, 9]);
+}
+
+#[tokio::test]
+async fn after_image_failures_are_recorded_without_undoing_the_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, browser, _) = setup(dir.path());
+    manager
+        .start("localhost:4321", None, Origin::Menu)
+        .await
+        .unwrap();
+    let store = manager.active_store().unwrap();
+    let id = create_targeted_note(&store);
+    let plain = create_note(&store);
+    let (_, files) = store.get(id).unwrap();
+    fs::write(files.dir.join("after.png"), [1]).unwrap();
+    *browser.after.lock().unwrap() = Some(Err("The element is gone.".into()));
+
+    let reply = resolve(&manager, store.root(), id).await;
+    assert!(
+        matches!(reply, Reply::Resolved(ref r) if r.status == Status::Resolved
+        && !r.after_shot && r.after_skipped.as_deref() == Some("The element is gone."))
+    );
+    let (note, files) = store.get(id).unwrap();
+    assert_eq!(files.after, None);
+    assert_eq!(
+        note.front.after_skipped.as_deref(),
+        Some("The element is gone.")
+    );
+
+    let reply = resolve(&manager, store.root(), plain).await;
+    assert!(matches!(reply, Reply::Resolved(ref r)
+        if r.after_skipped.as_deref() == Some("The note has no saved element to find.")));
+    assert_eq!(browser.after_requests.lock().unwrap().len(), 1);
 }

@@ -7,15 +7,20 @@ use super::{
 };
 use crate::{
     capture::DisplayFrame,
-    chrome::context::{WINDOW_METRICS_JS, WindowMetrics},
+    chrome::{
+        after::{self, Scroll},
+        context::{WINDOW_METRICS_JS, WindowMetrics},
+    },
     geom::Rect,
+    imaging,
+    review::AfterRequest,
     store::note::{Source, Target},
 };
 use anyhow::{Context, Result};
 use block2::RcBlock;
-use objc2::{DefinedClass, MainThreadOnly, runtime::AnyObject};
+use objc2::{DefinedClass, MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSImage;
-use objc2_foundation::{NSError, NSString};
+use objc2_foundation::{NSError, NSPoint, NSRect, NSSize, NSString};
 use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView};
 use serde::Deserialize;
 use std::{
@@ -162,4 +167,112 @@ pub(super) fn freeze(
             t0,
         })
     })
+}
+
+type AfterReply = oneshot::Sender<Result<Vec<u8>, String>>;
+
+/// Captures a resolved note's selection from the review window's page.
+pub(in crate::app) async fn after_image(request: AfterRequest) -> Result<Vec<u8>, String> {
+    let (tx, rx) = oneshot::channel();
+    on_main(
+        move |app| match app.notes.get().and_then(|window| window.page()) {
+            Some(page) => page.capture_after(&request, tx),
+            None => {
+                let _ = tx.send(Err("The review window is closed.".into()));
+            }
+        },
+    );
+    timeout(Duration::from_millis(7500), rx)
+        .await
+        .map_err(|_| "The page took too long to capture.".to_string())?
+        .map_err(|_| "The review window closed.".to_string())?
+}
+
+impl LocalPage {
+    fn capture_after(&self, request: &AfterRequest, reply: AfterReply) {
+        let web = self.ivars().web.clone();
+        let current = unsafe { web.URL() }
+            .and_then(|url| url.absoluteString())
+            .map(|url| url.to_string());
+        if web.isHidden() || !current.is_some_and(|url| after::same_page(&url, &request.url)) {
+            let _ = reply.send(Err(
+                "The note’s page isn’t open in the review window.".into()
+            ));
+            return;
+        }
+        let body = NSString::from_str(&format!(
+            "return JSON.stringify(await {});",
+            after::script(request, true)
+        ));
+        let reply = Cell::new(Some(reply));
+        let page = web.clone();
+        let block = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let Some(reply) = reply.take() else { return };
+            let json = unsafe { value.as_ref() }
+                .and_then(|v| v.downcast_ref::<NSString>())
+                .map(|s| s.to_string());
+            let located = match (json, unsafe { error.as_ref() }) {
+                (_, Some(error)) => Err(error.localizedDescription().to_string()),
+                (Some(json), None) => serde_json::from_str(&json)
+                    .map_err(|_| "The page returned an unreadable position.".to_string())
+                    .and_then(after::parse),
+                (None, None) => Err("The page didn’t report the element’s position.".into()),
+            };
+            match located.and_then(|l| Ok((after::visible_clip(&l)?, l.restore))) {
+                Ok((clip, restore)) => snapshot_after(&page, clip, restore, reply),
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            }
+        });
+        unsafe {
+            web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                &body,
+                None,
+                None,
+                &WKContentWorld::defaultClientWorld(web.mtm()),
+                Some(&block),
+            );
+        }
+    }
+}
+
+fn snapshot_after(
+    web: &Retained<WKWebView>,
+    clip: Rect,
+    restore: Option<Scroll>,
+    reply: AfterReply,
+) {
+    let reply = Cell::new(Some(reply));
+    let page = web.clone();
+    let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        let Some(reply) = reply.take() else { return };
+        // Put the reviewer's scroll position back once the pixels are taken.
+        if let Some(Scroll { x, y }) = restore {
+            evaluate(&page, &format!("scrollTo({x}, {y})"), |_| {});
+        }
+        let bounds = Rect {
+            x: 0.,
+            y: 0.,
+            ..clip
+        };
+        let result = match (unsafe { image.as_ref() }, unsafe { error.as_ref() }) {
+            (_, Some(error)) => Err(error.localizedDescription().to_string()),
+            (Some(image), None) => DisplayFrame::from_snapshot(image, bounds)
+                .and_then(|frame| frame.try_rgba())
+                .map(|rgba| imaging::encode_png(&rgba))
+                .map_err(|error| error.to_string()),
+            (None, None) => Err("WebKit returned no page image.".into()),
+        };
+        let _ = reply.send(result);
+    });
+    unsafe {
+        let config = WKSnapshotConfiguration::new(web.mtm());
+        config.setRect(NSRect::new(
+            NSPoint::new(clip.x, clip.y),
+            NSSize::new(clip.width, clip.height),
+        ));
+        config.setAfterScreenUpdates(true);
+        web.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
+    }
 }

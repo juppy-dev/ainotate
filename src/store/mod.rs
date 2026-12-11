@@ -141,6 +141,7 @@ impl NoteStore {
                 crop: meta.crop,
                 target: meta.target,
                 source: meta.source,
+                after_skipped: None,
             },
             text,
             agent: None,
@@ -236,6 +237,28 @@ impl NoteStore {
         note.agent = Some(summary.into());
         replace_private(&files.note, note.render().as_bytes())?;
         Ok(note.front.status)
+    }
+
+    /// Stores a resolved note's after-image, or why it has none, replacing the last round's.
+    pub fn record_after(&self, id: u32, after: Result<&[u8], &str>) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        let (mut note, files) = self.read(id)?;
+        if note.front.status != Status::Resolved {
+            return Err(StoreError::InvalidTransition {
+                id,
+                from: note.front.status,
+            });
+        }
+        let path = files.dir.join("after.png");
+        match after {
+            Ok(png) => replace_private(&path, png)?,
+            Err(_) => match fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            },
+        }
+        note.front.after_skipped = after.err().map(str::to_owned);
+        Ok(replace_private(&files.note, note.render().as_bytes())?)
     }
 
     pub fn edit_text(&self, id: u32, original: &str, text: &str) -> Result<(), StoreError> {

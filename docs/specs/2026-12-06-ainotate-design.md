@@ -314,10 +314,10 @@ There's no draft state. Telling the agent "done" counts as submitting. Until the
 
 **After-screenshot:**
 
-1. On `resolve_note`, wait for the page to settle after HMR. That means network idle plus ~500 ms, capped at 5 s. *(My call.)*
+1. On `resolve_note`, wait for the page to settle after HMR. That means the document has loaded and no new resource timing entries appeared for 500 ms, capped at 5 s. *(My call.)*
 2. Find the element again by selector, then by source location.
-3. Capture its box with `Page.captureScreenshot` using a clip.
-4. If the element is gone, or the review isn't open, write that into the note and skip `after.png`.
+3. Capture the saved selection, moved with the element, with `Page.captureScreenshot` using a clip. In the native window, a WebKit snapshot of the same rect; the page scrolls it into view first only if needed and then restores the scroll.
+4. If the element is gone, the page isn't showing the note's URL, or no review of the project is open, record the reason as `after_skipped` in the frontmatter and skip `after.png`. The resolution stands either way. The agent's reply and the Notes window both show the reason.
 
 ## 9. UI surfaces
 

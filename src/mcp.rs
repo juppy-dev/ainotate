@@ -151,7 +151,14 @@ impl<A: NotesApi> AinotateMcp<A> {
             summary,
         };
         match self.api.request(request).await {
-            Ok(Reply::Resolved(note)) => text_result(format!("Note {} resolved.", note.id)),
+            Ok(Reply::Resolved(note)) => text_result(match (note.after_shot, note.after_skipped) {
+                (_, Some(reason)) => format!("Note {} resolved. No after-image: {reason}", note.id),
+                (true, None) => format!(
+                    "Note {} resolved. The reviewer can compare it with an after-image.",
+                    note.id
+                ),
+                (false, None) => format!("Note {} resolved.", note.id),
+            }),
             Err(error) => tool_error(error.message),
             _ => tool_error("Unexpected IPC reply to resolve_note"),
         }
@@ -281,17 +288,26 @@ fn tool_error(message: impl Into<String>) -> CallToolResult {
 
 async fn note_content(note: NoteDetail) -> Result<Vec<ContentBlock>> {
     let files = note.files;
-    Ok(vec![
-        ContentBlock::text(format!(
-            "{}\n\nFiles:\n- crop: {}\n- context: {}\n- viewport: {}",
-            note.markdown,
-            files.crop.display(),
-            files.context.display(),
-            files.viewport.display()
-        )),
+    let mut text = format!(
+        "{}\n\nFiles:\n- crop: {}\n- context: {}\n- viewport: {}",
+        note.markdown,
+        files.crop.display(),
+        files.context.display(),
+        files.viewport.display()
+    );
+    if let Some(after) = &files.after {
+        text.push_str(&format!("\n- after: {}", after.display()));
+    }
+    let mut content = vec![
+        ContentBlock::text(text),
         png_content(&files.crop).await?,
         png_content(&files.context).await?,
-    ])
+    ];
+    // The third image keeps agents within the three-image limit.
+    if let Some(after) = &files.after {
+        content.push(png_content(after).await?);
+    }
+    Ok(content)
 }
 
 async fn png_content(path: &Path) -> Result<ContentBlock> {

@@ -5,7 +5,7 @@ use std::{
 
 use ainotate::{
     imaging::encode_png,
-    ipc::{ErrorCode, IpcError, NoteDetail, Origin, Reply, Request, ReviewInfo},
+    ipc::{ErrorCode, IpcError, NoteDetail, Origin, Reply, Request, ResolveResult, ReviewInfo},
     mcp::{AinotateMcp, NotesApi},
     store::{NoteFiles, note::Status},
 };
@@ -156,4 +156,63 @@ async fn already_active_maps_to_tool_error() {
     .await;
     assert_eq!(result.is_error, Some(true));
     assert_eq!(result.content[0].as_text().unwrap().text, message);
+}
+
+#[tokio::test]
+async fn get_note_adds_the_after_image_third() {
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    let after_png = encode_png(&RgbaImage::new(5, 1));
+    for (name, png) in [
+        ("crop.png", encode_png(&RgbaImage::new(2, 3))),
+        ("context.png", encode_png(&RgbaImage::new(3, 4))),
+        ("after.png", after_png.clone()),
+    ] {
+        std::fs::write(path(name), png).unwrap();
+    }
+    let api = FakeApi::new(Ok(Reply::Note(NoteDetail {
+        id: 3,
+        markdown: "Fix this button".into(),
+        files: NoteFiles {
+            dir: root.path().into(),
+            note: path("note.md"),
+            crop: path("crop.png"),
+            context: path("context.png"),
+            viewport: path("viewport.png"),
+            after: Some(path("after.png")),
+        },
+    })));
+    let result = AinotateMcp::new(api).get_note("/repo".into(), 3).await;
+    assert_eq!(result.content.len(), 4);
+    let text = &result.content[0].as_text().unwrap().text;
+    assert!(text.ends_with(&format!("- after: {}", path("after.png").display())));
+    let image = result.content[3].as_image().unwrap();
+    assert_eq!(STANDARD.decode(&image.data).unwrap(), after_png);
+}
+
+#[tokio::test]
+async fn resolve_note_reports_the_after_image() {
+    for (after_shot, after_skipped, expected) in [
+        (
+            true,
+            None,
+            "Note 4 resolved. The reviewer can compare it with an after-image.",
+        ),
+        (
+            false,
+            Some("The element is gone."),
+            "Note 4 resolved. No after-image: The element is gone.",
+        ),
+    ] {
+        let api = FakeApi::new(Ok(Reply::Resolved(ResolveResult {
+            id: 4,
+            status: Status::Resolved,
+            after_shot,
+            after_skipped: after_skipped.map(Into::into),
+        })));
+        let result = AinotateMcp::new(api)
+            .resolve_note("/repo".into(), 4, "Fixed.".into())
+            .await;
+        assert_eq!(result.content[0].as_text().unwrap().text, expected);
+    }
 }

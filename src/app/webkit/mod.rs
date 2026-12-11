@@ -24,7 +24,7 @@ use objc2_web_kit::{
     WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
     WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
 };
-pub(super) use snapshot::lookup;
+pub(super) use snapshot::{after_image, lookup};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,

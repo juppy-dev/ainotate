@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     cli::normalize_url,
+    geom::Rect,
     ipc::{
         ErrorCode, Handler, IpcError, NoteDetail, Origin, Reply, Request, ResolveResult, ReviewInfo,
     },
@@ -23,6 +24,28 @@ pub trait BrowserControl: Send + Sync + 'static {
         self.open_tab(url)
     }
     fn disconnect(&self) {}
+    /// Captures the fixed page for a resolved note, or explains why it can't.
+    fn after_image(
+        &self,
+        _request: AfterRequest,
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + Send {
+        std::future::ready(Err("This review browser can’t capture after-images.".into()))
+    }
+}
+
+/// Where a resolved note's element was, so the page can be captured at the same spot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AfterRequest {
+    pub url: String,
+    pub selector: String,
+    /// The element's box when the note was captured, in viewport CSS pixels.
+    pub target_box: Rect,
+    /// The saved selection in the same units, shifted with the element when it moves.
+    pub crop: Rect,
+    /// Absolute path, matching Astro's `data-astro-source-file`.
+    pub source_file: Option<String>,
+    /// `line:column`, matching Astro's `data-astro-source-loc`.
+    pub source_loc: Option<String>,
 }
 
 pub trait Ui: Send + Sync + 'static {
@@ -285,14 +308,55 @@ impl<B: BrowserControl, U: Ui> Handler for ReviewManager<B, U> {
             } => {
                 let store = self.store_for(&project_dir)?;
                 let status = store.resolve(id, &summary).map_err(store_error)?;
+                // The resolution stands even when the after-image can't be taken or saved.
+                let after = self.capture_after(&store, id).await;
+                let after_skipped =
+                    match store.record_after(id, after.as_deref().map_err(String::as_str)) {
+                        Ok(()) => after.err(),
+                        Err(error) => Some(format!("Couldn’t save the after-image: {error}")),
+                    };
                 self.ui.notes_changed(store.root());
                 Ok(Reply::Resolved(ResolveResult {
                     id,
                     status,
-                    after_shot: false,
+                    after_shot: after_skipped.is_none(),
+                    after_skipped,
                 }))
             }
         }
+    }
+}
+
+impl<B: BrowserControl, U: Ui> ReviewManager<B, U> {
+    async fn capture_after(&self, store: &NoteStore, id: u32) -> Result<Vec<u8>, String> {
+        if !self
+            .active_store()
+            .is_some_and(|active| active.root() == store.root())
+        {
+            return Err("No review of this project is open.".into());
+        }
+        let (note, _) = store.get(id).map_err(|error| error.to_string())?;
+        let (Some(url), Some(target)) = (note.front.url, note.front.target) else {
+            return Err("The note has no saved element to find.".into());
+        };
+        let source = note.front.source;
+        let request = AfterRequest {
+            url,
+            selector: target.selector,
+            target_box: target.bbox,
+            crop: note.front.crop,
+            source_file: source
+                .as_ref()
+                .map(|s| store.root().join(&s.file).to_string_lossy().into_owned()),
+            source_loc: source.and_then(|s| Some(format!("{}:{}", s.line?, s.column?))),
+        };
+        // The page waits up to five seconds to settle; leave room for the capture itself.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            self.browser.after_image(request),
+        )
+        .await
+        .unwrap_or_else(|_| Err("The page took too long to capture.".into()))
     }
 }
 

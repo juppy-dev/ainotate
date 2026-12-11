@@ -53,4 +53,6 @@ The [original milestone](2026-12-07-ainotate-m1-core-loop.md) also covers deleti
 5. Save `after.png`. Otherwise record the reason as `after_skipped` in the frontmatter, which Notes and the agent reply both show. Notes without a saved element are skipped with a reason.
 6. `get_note` adds `after.png` as its third image when present.
 
+**Delivered 2026-12-12.** Release self-test builds resolved two notes on the fixture page through the IPC handler, once in the native window and once in an isolated review Chrome. Each run saved a 440 × 160 `after.png` of the button at the saved offset, and recorded “The element is no longer on the page.” for a missing selector. Each resolution took about 0.5 s, mostly the settle wait.
+
 **Re-crop.** Open and reopened notes gain **Re-crop…**. A sheet shows `viewport.png` with the current selection. Drag a new rectangle, or drag its edges and corners, then save. `crop.png` and `context.png` are regenerated from `viewport.png`, and `crop` is updated in viewport units. Note text, target, and source stay the same.

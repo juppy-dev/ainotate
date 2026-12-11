@@ -70,6 +70,8 @@ pub struct ResolveResult {
     pub id: u32,
     pub status: Status,
     pub after_shot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_skipped: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

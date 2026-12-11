@@ -76,6 +76,9 @@ pub struct Frontmatter {
     pub target: Option<Target>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// Why the latest resolution has no after-image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_skipped: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

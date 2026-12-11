@@ -89,6 +89,7 @@ impl Handler for Project {
                     id,
                     status: Status::Resolved,
                     after_shot: false,
+                    after_skipped: None,
                 }))
             }
             Request::Ping => Ok(Reply::Pong),

@@ -252,6 +252,15 @@ pub(super) fn show(owner: &NotesWindow, note: &Note, files: &NoteFiles) {
         label(&content, "Agent’s fix", 12., true, true);
         label(&content, summary, 14., false, false);
     }
+    if let Some(reason) = note.front.after_skipped.as_deref() {
+        label(
+            &content,
+            &format!("No after-image: {reason}"),
+            12.,
+            false,
+            true,
+        );
+    }
     if !note.follow_ups.is_empty() {
         label(&content, "Follow-ups", 12., true, true);
         for item in &note.follow_ups {

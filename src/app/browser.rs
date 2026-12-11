@@ -1,5 +1,8 @@
-use super::{chrome_control::ChromeControl, on_main};
-use crate::review::BrowserControl;
+use super::{chrome_control::ChromeControl, on_main, webkit};
+use crate::{
+    chrome::after,
+    review::{AfterRequest, BrowserControl},
+};
 use objc2::rc::Retained;
 use objc2_foundation::{NSString, NSURL, NSUserDefaults, ns_string};
 use std::{
@@ -131,6 +134,21 @@ impl BrowserControl for ReviewBrowser {
             self.chrome.open_tab(url).await
         } else {
             self.chrome.launch(url).await
+        }
+    }
+
+    async fn after_image(&self, request: AfterRequest) -> Result<Vec<u8>, String> {
+        let chrome = self.chrome.current().filter(|c| c.is_alive());
+        if !self.has_local_page() {
+            let chrome = chrome.ok_or("Review Chrome is closed.")?;
+            return after::capture(&chrome, &request).await;
+        }
+        // A native review may also have the page open in Chrome for comparison.
+        match (webkit::after_image(request.clone()).await, chrome) {
+            (Err(error), Some(chrome)) => {
+                after::capture(&chrome, &request).await.map_err(|_| error)
+            }
+            (result, _) => result,
         }
     }
 

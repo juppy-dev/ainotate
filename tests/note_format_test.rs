@@ -32,6 +32,7 @@ fn sample() -> Note {
                 column: Some(5),
                 component: Some("Hero".into()),
             }),
+            after_skipped: None,
         },
         text: "Hover lift clips the shadow at the bottom".into(),
         agent: Some("Moved the shadow to a pseudo-element.".into()),
@@ -113,4 +114,14 @@ fn flattens_follow_up_newlines_and_preserves_dashes_in_text() {
 #[test]
 fn missing_frontmatter_is_error() {
     assert!(Note::parse("just text").is_err());
+}
+
+#[test]
+fn after_skip_reason_roundtrips_and_is_omitted_when_absent() {
+    let mut n = sample();
+    assert!(!n.render().contains("after_skipped"));
+    n.front.after_skipped = Some("The element is gone.".into());
+    let md = n.render();
+    assert!(md.contains("\nafter_skipped: The element is gone.\n"));
+    assert_eq!(Note::parse(&md).unwrap(), n);
 }

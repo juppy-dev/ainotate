@@ -430,3 +430,36 @@ fn delete_hands_open_notes_to_trash_and_keeps_ids_unused() {
     ));
     assert_eq!(store.create(fake_new_note("four")).unwrap(), 4);
 }
+
+#[test]
+fn after_images_replace_skip_reasons_and_stale_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = NoteStore::open(dir.path()).unwrap();
+    store.create(fake_new_note("one")).unwrap();
+    assert!(matches!(
+        store.record_after(1, Ok(&[1, 2, 3])),
+        Err(StoreError::InvalidTransition {
+            id: 1,
+            from: Status::Open
+        })
+    ));
+    store.resolve(1, "Fixed").unwrap();
+
+    store.record_after(1, Ok(&[1, 2, 3])).unwrap();
+    let (note, files) = store.get(1).unwrap();
+    assert_eq!(fs::read(files.after.unwrap()).unwrap(), [1, 2, 3]);
+    assert_eq!(note.front.after_skipped, None);
+
+    store.record_after(1, Err("The element is gone.")).unwrap();
+    let (note, files) = store.get(1).unwrap();
+    assert_eq!(files.after, None);
+    assert_eq!(
+        note.front.after_skipped.as_deref(),
+        Some("The element is gone.")
+    );
+
+    store.record_after(1, Ok(&[4])).unwrap();
+    let (note, files) = store.get(1).unwrap();
+    assert_eq!(fs::read(files.after.unwrap()).unwrap(), [4]);
+    assert_eq!(note.front.after_skipped, None);
+}
