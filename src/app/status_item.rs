@@ -24,7 +24,7 @@ pub fn status_title(active: bool, open: usize) -> String {
     }
 }
 
-const MENU_ICON: &[u8] = include_bytes!("../../assets/menu-icon.svg");
+const MENU_ICON: &[u8] = include_bytes!("../../assets/menubarTemplate.svg");
 
 define_class!(
     #[unsafe(super(NSObject))]
