@@ -97,6 +97,7 @@ define_class!(
         fn became_key(&self, _: &NSNotification) { self.refresh(); }
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _: &NSNotification) {
+            self.show_in_dock(false);
             let f = self.ivars();
             f.generation.set(f.generation.get().wrapping_add(1));
             f.selecting.set(true);
@@ -398,6 +399,7 @@ impl NotesWindow {
             self.switch_to(preferred);
             f.window.makeFirstResponder(Some(&f.table));
         }
+        self.show_in_dock(true);
         NSApplication::sharedApplication(self.mtm()).activate();
         f.window.makeKeyAndOrderFront(None);
     }
@@ -442,9 +444,20 @@ impl NotesWindow {
         f.notes_view.setHidden(true);
         page.setHidden(false);
         f.window.setTitle(ns_string!("Review"));
+        self.show_in_dock(true);
         NSApplication::sharedApplication(self.mtm()).activate();
         f.window.makeKeyAndOrderFront(None);
         page.focus();
+    }
+
+    /// ainotate lives in the menu bar and joins the Dock only while this window is open.
+    fn show_in_dock(&self, shown: bool) {
+        let policy = if shown {
+            NSApplicationActivationPolicy::Regular
+        } else {
+            NSApplicationActivationPolicy::Accessory
+        };
+        NSApplication::sharedApplication(self.mtm()).setActivationPolicy(policy);
     }
 
     pub(super) fn remove_page(&self) {
@@ -455,6 +468,7 @@ impl NotesWindow {
         f.back.setHidden(true);
         if f.notes_view.isHidden() {
             f.window.orderOut(None);
+            self.show_in_dock(false);
             f.notes_view.setHidden(false);
             f.window.setTitle(ns_string!("Notes"));
         } else if f.window.isVisible() {
