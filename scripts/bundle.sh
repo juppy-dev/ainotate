@@ -28,9 +28,10 @@ cleanup() {
 trap cleanup EXIT
 
 app="$build_stage/ainotate.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$host_target/release/ainotate" "$app/Contents/MacOS/ainotate"
 cp bundle/Info.plist "$app/Contents/Info.plist"
+cp bundle/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.CN] = "Apple Development: "*' "$app"
 

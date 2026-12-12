@@ -7,19 +7,24 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSVariableStatusItemLength,
+    NSAccessibility, NSApplication, NSApplicationDelegate, NSCellImagePosition, NSImage, NSMenu,
+    NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults, ns_string};
+use objc2_foundation::{
+    NSData, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults, ns_string,
+};
 use std::path::{Path, PathBuf};
 
+/// The text beside the menu bar icon: the open-note count during a review.
 pub fn status_title(active: bool, open: usize) -> String {
     if active {
-        format!("◎ {open}")
+        open.to_string()
     } else {
-        "◎".into()
+        String::new()
     }
 }
+
+const MENU_ICON: &[u8] = include_bytes!("../../assets/menu-icon.svg");
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -74,6 +79,15 @@ impl StatusItem {
         app.setDelegate(Some(ProtocolObject::from_ref(&*actions)));
         set_application_menu(mtm, &app, &actions);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        if let Some(button) = item.button(mtm) {
+            let icon = NSImage::initWithData(mtm.alloc(), &NSData::with_bytes(MENU_ICON));
+            if let Some(icon) = &icon {
+                // A template image follows the menu bar's light, dark, and highlighted styles.
+                icon.setTemplate(true);
+            }
+            button.setImage(icon.as_deref());
+            button.setImagePosition(NSCellImagePosition::ImageLeft);
+        }
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
         let empty = ns_string!("");

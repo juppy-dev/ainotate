@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="ainotate">
+  <!-- logo-mark.svg on the macOS app icon grid: an 824-point body with a 185-point corner radius. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(100 100) scale(6.4375)">
+    <rect width="128" height="128" rx="28.8" fill="url(#bg)"/>
+    <rect x="20" y="28" width="86" height="70" rx="6" fill="none" stroke="#fff" stroke-width="6"/>
+    <line x1="20" y1="45" x2="106" y2="45" stroke="#fff" stroke-width="5"/>
+    <circle cx="31" cy="36.5" r="2.6" fill="#fff"/>
+    <circle cx="39.5" cy="36.5" r="2.6" fill="#fff"/>
+    <circle cx="48" cy="36.5" r="2.6" fill="#fff"/>
+    <rect x="32" y="56" width="42" height="28" rx="3" fill="#fff" fill-opacity=".14" stroke="#fff" stroke-width="3" stroke-dasharray="6 4" stroke-linecap="round"/>
+  </g>
+</svg>
