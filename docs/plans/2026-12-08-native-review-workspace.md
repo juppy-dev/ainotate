@@ -49,7 +49,7 @@ The [original milestone](2026-12-07-ainotate-m1-core-loop.md) also covers deleti
 1. Resolve the note first. The after-image never blocks or undoes the resolution.
 2. Only the active review’s project gets an after-image. The page must show the note’s URL, ignoring the fragment.
 3. In the page, wait for the document to load and for 500 ms without new resource timing entries, capped at 5 s. Find the element by its saved selector, then by its Astro source location.
-4. Capture the saved crop shifted by the element’s movement, at the crop’s saved size. Chrome uses a clipped `Page.captureScreenshot` beyond the viewport. WebKit snapshots the visible rect, scrolling the element into view first only when needed and restoring the scroll afterward.
+4. Capture the saved crop moved with the element and resized by the element’s change in size, keeping the crop’s margins around it. Round the clip outward to whole points, because WebKit snaps snapshot rects. Chrome uses a clipped `Page.captureScreenshot` beyond the viewport. WebKit snapshots the visible rect, scrolling the element into view first only when needed and restoring the scroll afterward.
 5. Save `after.png`. Otherwise record the reason as `after_skipped` in the frontmatter, which Notes and the agent reply both show. Notes without a saved element are skipped with a reason.
 6. `get_note` adds `after.png` as its third image when present.
 

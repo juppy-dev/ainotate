@@ -32,11 +32,12 @@ async ({ selector, source_file, source_loc, target_box, crop, reveal }) => {
   }
   if (!element) return { error: "The element is no longer on the page." };
   let box = element.getBoundingClientRect();
+  // Keep the selection's margins around the element, so a fix that resizes it stays in frame.
   const clip = () => ({
     x: box.x + crop.x - target_box.x,
     y: box.y + crop.y - target_box.y,
-    width: crop.width,
-    height: crop.height,
+    width: Math.max(1, box.width + crop.width - target_box.width),
+    height: Math.max(1, box.height + crop.height - target_box.height),
   });
   let restore = null;
   const c = clip();

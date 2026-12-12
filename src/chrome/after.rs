@@ -62,6 +62,9 @@ pub fn same_page(a: &str, b: &str) -> bool {
 }
 
 /// Limits the selection to the visible viewport, or fails when none of it is visible.
+///
+/// WebKit snaps snapshot rects to whole points, so the clip is rounded outward first. Otherwise
+/// a fractional height yields an image one pixel shorter than the requested rect.
 pub fn visible_clip(located: &Located) -> Result<Rect, String> {
     let Rect {
         x,
@@ -69,10 +72,10 @@ pub fn visible_clip(located: &Located) -> Result<Rect, String> {
         width,
         height,
     } = located.clip;
-    let left = x.max(0.);
-    let top = y.max(0.);
-    let right = (x + width).min(located.inner_w);
-    let bottom = (y + height).min(located.inner_h);
+    let left = x.floor().max(0.);
+    let top = y.floor().max(0.);
+    let right = (x + width).ceil().min(located.inner_w.floor());
+    let bottom = (y + height).ceil().min(located.inner_h.floor());
     if right - left < 1. || bottom - top < 1. {
         return Err("The selection is outside the page.".into());
     }
@@ -211,6 +214,21 @@ mod tests {
                 y: 590.,
                 width: 40.,
                 height: 10.
+            })
+        );
+        let fractional = located(Rect {
+            x: 56.3,
+            y: 100.5,
+            width: 560.,
+            height: 58.875,
+        });
+        assert_eq!(
+            visible_clip(&fractional),
+            Ok(Rect {
+                x: 56.,
+                y: 100.,
+                width: 561.,
+                height: 60.
             })
         );
         let outside = located(Rect {
